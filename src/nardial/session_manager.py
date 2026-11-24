@@ -300,14 +300,15 @@ class SessionManager:
             # Final safety-net gate: resolve_agenda() already checks eligibility
             # for slot-based agenda items, but a plain dialog id (DialogRef)
             # resolves regardless of eligibility, so this still guards every
-            # existing list[str] agenda. The explicit session_completed_ids
+            # existing list[str] agenda. The explicit _resume_completed_ids
             # check additionally catches a resumed session's already-run
             # dialogs even when the dialog type's own DEFAULT_ELIGIBILITY has
-            # no ExcludeIfSeenRule at all (e.g. FunctionalDialog) -- outside
-            # of a resume, session_completed_ids only ever contains dialogs
-            # this same loop already ran, so this is a no-op for a normal
-            # session.
-            if not is_dialog_eligible(dialog, context) or dialog.dialog_id in context.session_completed_ids:
+            # no ExcludeIfSeenRule at all (e.g. FunctionalDialog). It must not
+            # check context.session_completed_ids: this loop appends to that
+            # list via mark_completed(), so doing so would stop any dialog
+            # (e.g. a repeated functional check-in) from running twice in one
+            # session. Outside of a resume, _resume_completed_ids is empty.
+            if not is_dialog_eligible(dialog, context) or dialog.dialog_id in self._resume_completed_ids:
                 print(f"[DEBUG] Skipped {dialog.dialog_id} (cannot run now)")
                 continue
 

@@ -67,6 +67,25 @@ def test_plain_string_agenda_runs_dialogs_in_order(tmp_path, monkeypatch, make_m
     assert set(manager.conversation_state.completed_dialogs) == {"greeting_1", "farewell_1"}
 
 
+def test_functional_dialog_can_run_more_than_once_in_a_session(tmp_path, monkeypatch, make_mock_agent):
+    """Regression: a functional dialog listed several times on the agenda (e.g. a
+    check-in between math blocks) used to run only once per session."""
+    monkeypatch.chdir(tmp_path)
+    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC, CHITCHAT_DOC])
+    agent = make_mock_agent()
+
+    manager = SessionManager(
+        session_agenda=["greeting_1", "chitchat_1", "greeting_1", "chitchat_1", "greeting_1"],
+        agent=agent,
+        dialog_json_path=dialog_path,
+        participant_id="p_repeat_functional",
+    )
+    manager.run()
+
+    # The functional greeting repeats; the chitchat (ExcludeIfSeenRule) still runs once
+    assert say_texts(agent) == ["Hello!", "Pizza chat", "Hello!", "Hello!"]
+
+
 def test_session_starts_and_stops_orchestrator_controls(tmp_path, monkeypatch, make_mock_agent):
     monkeypatch.chdir(tmp_path)
     dialog_path = write_dialog_json(tmp_path, [GREETING_DOC])

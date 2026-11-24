@@ -31,7 +31,7 @@ A dialog only gets offered when it passes all the rules that apply to it. This i
 
 ### Agenda items — the "slots" in your session
 
-An agenda entry is either a plain dialog id (always run *that* dialog, ignoring eligibility — you're the one vouching it's fine) or one of five "slot" types, each phrasing a different kind of request:
+An agenda entry is either a plain dialog id (always run *that* dialog, ignoring eligibility — you're the one vouching it's fine) or one of six "slot" types, each phrasing a different kind of request:
 
 | I want... | Agenda item | JSON `type` |
 |---|---|---|
@@ -40,6 +40,7 @@ An agenda entry is either a plain dialog id (always run *that* dialog, ignoring 
 | ...whichever small-talk topic best matches the participant's interests (optionally only from, or never from, certain chitchat types via `include_types` / `exclude_types`) | `ChitchatSlot` | `chitchat_slot` |
 | ...a dialog of a given functional role (e.g. "the greeting") without naming a specific id | `FunctionalSlot` | `functional_slot` |
 | ...a specific LLM-driven dialog, optionally with a different turn limit or time limit for just this run | `LLMDialogRef` | `llm_dialog_ref` |
+| ...another slot, with a dialog (e.g. a check-in) slipped in between its dialogs every so many seconds | `PeriodicSlot` | `periodic_slot` |
 
 ### How many times can a slot repeat?
 
@@ -47,6 +48,29 @@ By default, a slot resolves exactly once — you get one dialog out of it, then 
 
 - `count_min` / `duration_min` — a floor: keep going until at least this many runs, or this much time, has happened.
 - `count_max` / `duration_max` — a hard ceiling: never exceed this, even if the floor isn't met yet.
+
+Durations are in seconds, and they are only checked between dialogs: a dialog that is running when the time is up still finishes.
+
+### Inserting a dialog every so many seconds
+
+A `periodic_slot` wraps another slot (its `inner`) and inserts a dialog between that slot's dialogs at a regular interval. For example, a 5-minute math block with a check-in after every minute:
+
+```json
+{
+  "type": "periodic_slot",
+  "inner": {"type": "narrative_slot", "thread": "math",
+            "bounds": {"count_max": null, "duration_min": 300, "duration_max": 300}},
+  "dialog_ids": ["checkin_1", "checkin_2"],
+  "interval": 60,
+  "max_inserts": 4
+}
+```
+
+- A running dialog is never interrupted: a check-in that is due comes at the next gap between dialogs, so it can be a little late when a dialog runs long. Check-ins missed during one long dialog are not stacked; only one is held.
+- `dialog_ids` take turns (a single `"dialog_id"` works too). Use a functional dialog to insert the same dialog more than once: chitchat and narrative dialogs only run once per participant.
+- `first_after` sets when the first insert comes (default: after one `interval`), and `max_inserts` caps how many there are.
+- `align` is `"schedule"` (default: aim for 60, 120, 180 s, ... from the start) or `"spacing"` (wait a full `interval` after each insert has finished).
+- The slot stops when `inner`'s `bounds` say so. Inserts do not count towards `count_min` / `count_max`, but their time does count towards `duration_min` / `duration_max`.
 
 ### Session Plans — a different agenda per session number
 

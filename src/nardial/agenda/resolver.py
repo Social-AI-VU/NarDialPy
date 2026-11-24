@@ -41,11 +41,14 @@ def resolve_agenda(items: Iterable[Union[str, Dict[str, Any], AgendaItem]],
         key = id(item)
         if key not in start_times:
             start_times[key] = monotonic()
-        run_counts[key] = run_counts.get(key, 0) + 1
+        # An item can leave a dialog out of its count (e.g. `PeriodicSlot`'s inserts).
+        counts_toward_bounds = getattr(item, "counts_toward_bounds", None)
+        if counts_toward_bounds is None or counts_toward_bounds(context):
+            run_counts[key] = run_counts.get(key, 0) + 1
 
         yield dialog
 
-        count = run_counts[key]
+        count = run_counts.get(key, 0)
         elapsed = monotonic() - start_times[key]
 
         count_max_reached = bounds.count_max is not None and count >= bounds.count_max

@@ -86,28 +86,32 @@ def test_functional_dialog_can_run_more_than_once_in_a_session(tmp_path, monkeyp
     assert say_texts(agent) == ["Hello!", "Pizza chat", "Hello!", "Hello!"]
 
 
-def test_periodic_slot_inserts_a_functional_dialog_repeatedly(tmp_path, monkeypatch, make_mock_agent):
+def test_periodic_insert_runs_a_functional_dialog_repeatedly(tmp_path, monkeypatch, make_mock_agent):
     monkeypatch.chdir(tmp_path)
     step3 = {**NARRATIVE_STEP2_DOC, "id": "step_3", "position": 3, "moves": [{"type": "say", "text": "Step 3"}]}
     checkin = {"id": "checkin", "type": "functional", "functional_type": "checkin",
                "moves": [{"type": "say", "text": "How are you?"}]}
     dialog_path = write_dialog_json(tmp_path, [NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, step3, checkin])
     agent = make_mock_agent()
-    # Each resolve is one tick later; with interval 2 the slot alternates check-in and step
-    ticks = iter(range(100))
-    monkeypatch.setattr("nardial.agenda.items.monotonic", lambda: next(ticks))
+    # Every dialog says one line; let each line take 10 s on a fake clock
+    clock = [0.0]
+    monkeypatch.setattr("nardial.agenda.resolver.monotonic", lambda: clock[0])
+
+    def speak(*args, **kwargs):
+        clock[0] += 10
+
+    agent.say.side_effect = speak
 
     manager = SessionManager(
         session_agenda=[{
-            "type": "periodic_slot",
-            "inner": {"type": "narrative_slot", "thread": "thread_a", "bounds": {"count_min": 3, "count_max": 3}},
-            "dialog_id": "checkin",
-            "interval": 2,
-            "first_after": 0,
+            "type": "narrative_slot",
+            "thread": "thread_a",
+            "bounds": {"count_min": 3, "count_max": 3},
+            "periodic": {"dialog_id": "checkin", "interval": 20, "first_after": 0},
         }],
         agent=agent,
         dialog_json_path=dialog_path,
-        participant_id="p_periodic_slot",
+        participant_id="p_periodic_insert",
     )
     manager.run()
 

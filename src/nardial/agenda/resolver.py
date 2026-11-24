@@ -3,6 +3,7 @@ from time import monotonic
 from typing import Any, Dict, Iterable, Iterator, Union
 
 from nardial.agenda.items import AgendaContext, AgendaItem, coerce_agenda_item
+from nardial.agenda.periodic import PeriodicTimer
 from nardial.mini_dialogs import MiniDialog
 
 
@@ -19,6 +20,11 @@ def resolve_agenda(items: Iterable[Union[str, Dict[str, Any], AgendaItem]],
     keeps those instances effectively immutable. A `None` resolution is
     skipped and never re-queued, regardless of bounds.
 
+    An item with bounds and a `periodic` option (a `PeriodicInsert`) gets a
+    dialog inserted every so many seconds: when one is due, it is yielded
+    instead of resolving the item. Inserts don't count towards the item's
+    `count_min`/`count_max`. Their timers are local to this pass too.
+
     The caller is expected to call `context.mark_completed(dialog.dialog_id)`
     between yields (e.g. after actually running the dialog) so a re-queued
     item sees updated eligibility on its next resolve.
@@ -26,24 +32,33 @@ def resolve_agenda(items: Iterable[Union[str, Dict[str, Any], AgendaItem]],
     queue = deque(coerce_agenda_item(item) for item in items)
     run_counts: Dict[int, int] = {}
     start_times: Dict[int, float] = {}
+    timers: Dict[int, PeriodicTimer] = {}
 
     while queue:
         item = queue.popleft()
-        dialog = item.resolve(context)
+        bounds = getattr(item, "bounds", None)
+        key = id(item)
+
+        dialog = None
+        periodic = getattr(item, "periodic", None)
+        if bounds is not None and periodic is not None:
+            now = monotonic()
+            timer = timers.setdefault(key, PeriodicTimer(periodic, start=start_times.get(key, now)))
+            dialog = timer.next_insert(context, now)
+        is_insert = dialog is not None
+
+        if dialog is None:
+            dialog = item.resolve(context)
         if dialog is None:
             continue
 
-        bounds = getattr(item, "bounds", None)
         if bounds is None:
             yield dialog
             continue
 
-        key = id(item)
         if key not in start_times:
             start_times[key] = monotonic()
-        # An item can leave a dialog out of its count (e.g. `PeriodicSlot`'s inserts).
-        counts_toward_bounds = getattr(item, "counts_toward_bounds", None)
-        if counts_toward_bounds is None or counts_toward_bounds(context):
+        if not is_insert:
             run_counts[key] = run_counts.get(key, 0) + 1
 
         yield dialog

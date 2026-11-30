@@ -23,7 +23,9 @@ def resolve_agenda(items: Iterable[Union[str, Dict[str, Any], AgendaItem]],
     An item with bounds and a `periodic` option (a `PeriodicInsert`) gets a
     dialog inserted every so many seconds: when one is due, it is yielded
     instead of resolving the item. Inserts don't count towards the item's
-    `count_min`/`count_max`. Their timers are local to this pass too.
+    `count_min`/`count_max`. Their timers are local to this pass too. When
+    such an item ends (bounds reached, or nothing left to resolve) with fewer
+    inserts than its `min_inserts`, the missing ones are yielded first.
 
     The caller is expected to call `context.mark_completed(dialog.dialog_id)`
     between yields (e.g. after actually running the dialog) so a re-queued
@@ -39,7 +41,7 @@ def resolve_agenda(items: Iterable[Union[str, Dict[str, Any], AgendaItem]],
         bounds = getattr(item, "bounds", None)
         key = id(item)
 
-        dialog = None
+        dialog = timer = None
         periodic = getattr(item, "periodic", None)
         if bounds is not None and periodic is not None:
             now = monotonic()
@@ -50,6 +52,8 @@ def resolve_agenda(items: Iterable[Union[str, Dict[str, Any], AgendaItem]],
         if dialog is None:
             dialog = item.resolve(context)
         if dialog is None:
+            if timer is not None and key in start_times:
+                yield from timer.remaining_inserts(context)
             continue
 
         if bounds is None:
@@ -68,10 +72,10 @@ def resolve_agenda(items: Iterable[Union[str, Dict[str, Any], AgendaItem]],
 
         count_max_reached = bounds.count_max is not None and count >= bounds.count_max
         duration_max_reached = bounds.duration_max is not None and elapsed >= bounds.duration_max
-        if count_max_reached or duration_max_reached:
-            continue
-
         count_min_met = bounds.count_min is None or count >= bounds.count_min
         duration_min_met = bounds.duration_min is None or elapsed >= bounds.duration_min
-        if not (count_min_met and duration_min_met):
+        if not (count_max_reached or duration_max_reached) and not (count_min_met and duration_min_met):
             queue.appendleft(item)
+        elif timer is not None:
+            # The item is done: make up any inserts still needed for min_inserts.
+            yield from timer.remaining_inserts(context)

@@ -91,6 +91,9 @@ if __name__ == "__main__":
         periodic=PeriodicInsert(
             dialog_ids=["checkin_fun", "checkin_energy"],  # take turns
             interval=CHECKIN_EVERY,
+            # Exactly 2 check-ins: min_inserts makes up a check-in that didn't
+            # fit (e.g. because a riddle ran long) right after the round ends.
+            min_inserts=2,
             max_inserts=2,
         ),
     )
@@ -101,7 +104,7 @@ if __name__ == "__main__":
     #   "type": "narrative_slot",
     #   "thread": "riddles",
     #   "bounds": {"count_max": null, "duration_min": 60, "duration_max": 60},
-    #   "periodic": {"dialog_ids": ["checkin_fun", "checkin_energy"], "interval": 20, "max_inserts": 2}
+    #   "periodic": {"dialog_ids": ["checkin_fun", "checkin_energy"], "interval": 20, "min_inserts": 2, "max_inserts": 2}
     # }
 
     session_agenda = [

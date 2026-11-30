@@ -68,6 +68,8 @@ In Python, pass `periodic=PeriodicInsert(["checkin_1", "checkin_2"], interval=60
 - A running dialog is never interrupted: a check-in that is due comes at the next gap between dialogs, so it can be a little late when a dialog runs long. Check-ins missed during one long dialog are not stacked; only one is held.
 - `dialog_ids` take turns (a single `"dialog_id"` works too). Use a functional dialog to insert the same dialog more than once: chitchat and narrative dialogs only run once per participant.
 - `first_after` sets when the first insert comes (default: after one `interval`), and `max_inserts` caps how many there are.
+- `min_inserts` guarantees a minimum. Check-ins missed during a long dialog are then made up at the next gaps instead of dropped, and if the slot ends (time up, or nothing left to pick) with too few, the missing ones run right away before the agenda moves on, even if that goes past `duration_max`. Set `min_inserts` and `max_inserts` to the same number to get exactly that many. A check-in that doesn't exist or isn't eligible can't be forced; it is skipped with a warning.
+- Two check-ins never come straight after each other while the slot still has dialogs of its own; only check-ins made up at the end can.
 - `align` is `"schedule"` (default: aim for 60, 120, 180 s, ... from the start) or `"spacing"` (wait a full `interval` after each insert has finished).
 - The slot stops when its `bounds` say so. Inserts do not count towards `count_min` / `count_max`, but their time does count towards `duration_min` / `duration_max`.
 

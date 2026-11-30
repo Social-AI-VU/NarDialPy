@@ -1,0 +1,312 @@
+[
+  {
+    "id": "riddle_greeting",
+    "type": "functional",
+    "functional_type": "greeting",
+    "moves": [
+      {
+        "type": "say",
+        "text": "Hi! Let's do a riddle round of about a minute. Every 20 seconds I'll check in to see how you're doing."
+      }
+    ]
+  },
+  {
+    "id": "riddle_1",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 1,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 1: What has keys but can't open locks?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a piano."
+      }
+    ]
+  },
+  {
+    "id": "riddle_2",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 2,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 2: What has hands but can't clap?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a clock."
+      }
+    ]
+  },
+  {
+    "id": "riddle_3",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 3,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 3: What gets wetter the more it dries?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a towel."
+      }
+    ]
+  },
+  {
+    "id": "riddle_4",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 4,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 4: What has a neck but no head?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a bottle."
+      }
+    ]
+  },
+  {
+    "id": "riddle_5",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 5,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 5: What can you catch but not throw?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a cold."
+      }
+    ]
+  },
+  {
+    "id": "riddle_6",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 6,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 6: What has many teeth but can't bite?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a comb."
+      }
+    ]
+  },
+  {
+    "id": "riddle_7",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 7,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 7: What goes up but never comes down?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: your age."
+      }
+    ]
+  },
+  {
+    "id": "riddle_8",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 8,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 8: What has one eye but can't see?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a needle."
+      }
+    ]
+  },
+  {
+    "id": "riddle_9",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 9,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 9: What runs but never walks?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: water."
+      }
+    ]
+  },
+  {
+    "id": "riddle_10",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 10,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 10: What has a head and a tail but no body?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a coin."
+      }
+    ]
+  },
+  {
+    "id": "checkin_fun",
+    "type": "functional",
+    "functional_type": "checkin",
+    "moves": [
+      {
+        "type": "say",
+        "text": "Quick check-in!"
+      },
+      {
+        "type": "ask_yesno",
+        "text": "Are you still having fun?",
+        "outcomes": {
+          "yes": "fun",
+          "no": "no_fun"
+        },
+        "default_outcome": "no_answer"
+      },
+      {
+        "type": "branch",
+        "on": "outcome",
+        "cases": {
+          "fun": [
+            {
+              "type": "say",
+              "text": "Great, let's keep going!"
+            }
+          ],
+          "no_fun": [
+            {
+              "type": "say",
+              "text": "Thanks for telling me. It's only a little longer!"
+            }
+          ],
+          "no_answer": [
+            {
+              "type": "say",
+              "text": "No problem, on to the next riddle."
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "checkin_energy",
+    "type": "functional",
+    "functional_type": "checkin",
+    "moves": [
+      {
+        "type": "say",
+        "text": "Another check-in!"
+      },
+      {
+        "type": "ask_yesno",
+        "text": "Do you still have enough energy for a few more?",
+        "outcomes": {
+          "yes": "energy",
+          "no": "tired"
+        },
+        "default_outcome": "no_answer"
+      },
+      {
+        "type": "branch",
+        "on": "outcome",
+        "cases": {
+          "energy": [
+            {
+              "type": "say",
+              "text": "Awesome!"
+            }
+          ],
+          "tired": [
+            {
+              "type": "say",
+              "text": "Okay, we're almost done anyway."
+            }
+          ],
+          "no_answer": [
+            {
+              "type": "say",
+              "text": "Let's carry on."
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "riddle_farewell",
+    "type": "functional",
+    "functional_type": "farewell",
+    "moves": [
+      {
+        "type": "say",
+        "text": "Time's up, that was the riddle round. Thanks for playing!"
+      }
+    ]
+  }
+]

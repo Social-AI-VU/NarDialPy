@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
+from nardial.agenda.periodic import PeriodicInsert
 from nardial.agenda.slot_bounds import SlotBounds
 from nardial.eligibility import EligibilityPolicy, is_dialog_eligible
 from nardial.mini_dialogs import DialogType, LLMDialog
@@ -46,6 +47,11 @@ class AgendaItem(ABC):
 
     Resolves against an `AgendaContext` to a concrete dialog to run next,
     or `None` if nothing currently qualifies.
+
+    An item that has `bounds` may also have a `periodic` attribute (a
+    `PeriodicInsert`): `resolve_agenda()` then inserts a dialog between the
+    item's dialogs every so many seconds. The built-in slots take it as a
+    constructor argument; a custom slot only needs to set `self.periodic`.
     """
 
     @abstractmethod
@@ -74,10 +80,12 @@ class NarrativeSlot(AgendaItem):
     """
 
     def __init__(self, thread: str, bounds: Optional[SlotBounds] = None,
-                 eligibility_policy: Optional[EligibilityPolicy] = None):
+                 eligibility_policy: Optional[EligibilityPolicy] = None,
+                 periodic: Optional[PeriodicInsert] = None):
         self.thread = thread
         self.bounds = bounds or SlotBounds()
         self.eligibility_policy = eligibility_policy
+        self.periodic = periodic
 
     def resolve(self, context: AgendaContext) -> Optional["MiniDialog"]:
         if context.registry is None:
@@ -121,12 +129,14 @@ class ChitchatSlot(AgendaItem):
 
     def __init__(self, bounds: Optional[SlotBounds] = None, topics_filter: Optional[List[str]] = None,
                  eligibility_policy: Optional[EligibilityPolicy] = None,
-                 include_types: Optional[List[str]] = None, exclude_types: Optional[List[str]] = None):
+                 include_types: Optional[List[str]] = None, exclude_types: Optional[List[str]] = None,
+                 periodic: Optional[PeriodicInsert] = None):
         self.bounds = bounds or SlotBounds()
         self.topics_filter = list(topics_filter) if topics_filter else None
         self.eligibility_policy = eligibility_policy
         self.include_types = _as_name_list(include_types)
         self.exclude_types = _as_name_list(exclude_types)
+        self.periodic = periodic
 
     def resolve(self, context: AgendaContext) -> Optional["MiniDialog"]:
         if context.registry is None:
@@ -170,10 +180,12 @@ class FunctionalSlot(AgendaItem):
     """
 
     def __init__(self, functional_type: str, bounds: Optional[SlotBounds] = None,
-                 eligibility_policy: Optional[EligibilityPolicy] = None):
+                 eligibility_policy: Optional[EligibilityPolicy] = None,
+                 periodic: Optional[PeriodicInsert] = None):
         self.functional_type = functional_type
         self.bounds = bounds or SlotBounds()
         self.eligibility_policy = eligibility_policy
+        self.periodic = periodic
 
     def resolve(self, context: AgendaContext) -> Optional["MiniDialog"]:
         if context.registry is None:
@@ -229,7 +241,8 @@ def coerce_agenda_item(item: Union[str, Dict[str, Any], AgendaItem]) -> AgendaIt
     Uses manual type-string dispatch rather than a Pydantic discriminated
     union. Recognized dict `"type"` values:
     `"dialog_ref"`, `"narrative_slot"`, `"chitchat_slot"`, `"functional_slot"`,
-    `"llm_dialog_ref"`.
+    `"llm_dialog_ref"`. The slot types (`narrative_slot`, `chitchat_slot`,
+    `functional_slot`) also accept a `"periodic"` object (see `PeriodicInsert`).
     """
     if isinstance(item, AgendaItem):
         return item
@@ -237,21 +250,27 @@ def coerce_agenda_item(item: Union[str, Dict[str, Any], AgendaItem]) -> AgendaIt
         return DialogRef(id=item)
     if isinstance(item, dict):
         item_type = item.get("type")
+        periodic = PeriodicInsert.from_dict(item["periodic"]) if item.get("periodic") else None
+        if periodic is not None and item_type not in ("narrative_slot", "chitchat_slot", "functional_slot"):
+            raise ValueError(f"'periodic' only works on a slot that repeats, not on {item_type!r}")
         if item_type == "dialog_ref":
             return DialogRef(id=item["id"])
         if item_type == "narrative_slot":
-            return NarrativeSlot(thread=item["thread"], bounds=SlotBounds.from_dict(item.get("bounds")))
+            return NarrativeSlot(thread=item["thread"], bounds=SlotBounds.from_dict(item.get("bounds")),
+                                 periodic=periodic)
         if item_type == "chitchat_slot":
             return ChitchatSlot(
                 bounds=SlotBounds.from_dict(item.get("bounds")),
                 topics_filter=item.get("topics_filter"),
                 include_types=item.get("include_types"),
                 exclude_types=item.get("exclude_types"),
+                periodic=periodic,
             )
         if item_type == "functional_slot":
             return FunctionalSlot(
                 functional_type=item["functional_type"],
                 bounds=SlotBounds.from_dict(item.get("bounds")),
+                periodic=periodic,
             )
         if item_type == "llm_dialog_ref":
             return LLMDialogRef(

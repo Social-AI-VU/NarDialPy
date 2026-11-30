@@ -1,0 +1,266 @@
+import logging
+
+import pytest
+
+from nardial.agenda.items import AgendaContext, AgendaItem, ChitchatSlot, FunctionalSlot, NarrativeSlot, coerce_agenda_item
+from nardial.agenda.periodic import PeriodicInsert
+from nardial.agenda.resolver import resolve_agenda
+from nardial.agenda.slot_bounds import SlotBounds
+from nardial.dialog_registry import DialogRegistry
+from nardial.mini_dialogs import ChitchatDialog, FunctionalDialog, NarrativeDialog
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = FakeClock()
+    monkeypatch.setattr("nardial.agenda.resolver.monotonic", fake)
+    return fake
+
+
+def make_registry(*extra, steps=30):
+    sums = [NarrativeDialog(dialog_id=f"sum_{i}", moves=[], thread="math", position=i) for i in range(1, steps + 1)]
+    checkins = [FunctionalDialog(dialog_id=f"checkin_{i}", moves=[], type="checkin") for i in (1, 2)]
+    return DialogRegistry.build(sums + checkins + list(extra))
+
+
+def run(agenda, context, clock, sum_seconds=45.0, insert_seconds=10.0):
+    """Run the agenda like SessionManager does, advancing the fake clock per dialog."""
+    ran = []
+    for dialog in resolve_agenda(agenda, context):
+        ran.append((clock.now, dialog.dialog_id))
+        context.mark_completed(dialog.dialog_id)
+        clock.now += insert_seconds if dialog.dialog_id.startswith("checkin") else sum_seconds
+    return ran
+
+
+def inserts(ran):
+    return [(t, d) for t, d in ran if d.startswith("checkin")]
+
+
+def math_block(periodic, seconds=300):
+    return NarrativeSlot(thread="math", periodic=periodic,
+                         bounds=SlotBounds(count_max=None, duration_min=seconds, duration_max=seconds))
+
+
+def test_inserts_every_interval_between_dialogs(clock):
+    context = AgendaContext(registry=make_registry())
+    slot = math_block(PeriodicInsert(["checkin_1", "checkin_2"], interval=60))
+
+    ran = run([slot], context, clock)
+
+    # Sums take 45 s and check-ins 10 s, so each check-in comes at the first gap
+    # after 60, 120, 180 and 240 s, rotating through the two dialogs.
+    assert inserts(ran) == [(90, "checkin_1"), (145, "checkin_2"), (200, "checkin_1"), (255, "checkin_2")]
+    assert ran[-1][0] < 300
+
+
+def test_inserts_do_not_count_toward_count_bounds(clock):
+    context = AgendaContext(registry=make_registry())
+    slot = NarrativeSlot(thread="math", bounds=SlotBounds(count_min=3, count_max=3),
+                         periodic=PeriodicInsert("checkin_1", interval=10))
+
+    ran = run([slot], context, clock, sum_seconds=15, insert_seconds=1)
+
+    assert [d for _, d in ran if d.startswith("sum")] == ["sum_1", "sum_2", "sum_3"]
+    assert len(inserts(ran)) == 2
+
+
+def test_missed_inserts_are_skipped_not_stacked(clock):
+    context = AgendaContext(registry=make_registry())
+    slot = math_block(PeriodicInsert("checkin_1", interval=60), seconds=400)
+
+    ran = run([slot], context, clock, sum_seconds=200)
+
+    # The first sum covers the 60, 120 and 180 s check-ins: only one is held.
+    assert inserts(ran) == [(200, "checkin_1")]
+
+
+def test_spacing_waits_interval_after_each_insert(clock):
+    context = AgendaContext(registry=make_registry())
+    slot = math_block(PeriodicInsert("checkin_1", interval=60, align="spacing"))
+
+    ran = run([slot], context, clock, sum_seconds=45, insert_seconds=30)
+
+    # Insert at 90 ends at 120, so the next is due at 180 (first gap: 210).
+    assert [t for t, _ in inserts(ran)][:2] == [90, 210]
+
+
+def test_first_after_and_max_inserts(clock):
+    context = AgendaContext(registry=make_registry())
+    slot = math_block(PeriodicInsert("checkin_1", interval=60, first_after=0, max_inserts=2))
+
+    ran = run([slot], context, clock)
+
+    assert ran[0] == (0, "checkin_1")
+    assert len(inserts(ran)) == 2
+
+
+def test_missing_or_ineligible_insert_is_skipped(clock, caplog):
+    seen_chitchat = ChitchatDialog(dialog_id="seen_chitchat", moves=[])
+    context = AgendaContext(registry=make_registry(seen_chitchat), completed_ids=["seen_chitchat"])
+    slot = math_block(PeriodicInsert(["does_not_exist", "seen_chitchat", "checkin_1"], interval=60), seconds=200)
+
+    with caplog.at_level(logging.WARNING):
+        ran = run([slot], context, clock)
+
+    assert "does_not_exist" in caplog.text
+    assert "seen_chitchat" in caplog.text
+    assert inserts(ran) == [(180, "checkin_1")]
+
+
+def test_min_inserts_makes_up_a_check_in_the_block_ran_out_of_time_for(clock):
+    # Sums of 75 s: the 4th check-in (due at 240 s) would fall after the block.
+    def checkins(periodic):
+        context = AgendaContext(registry=make_registry())
+        return inserts(run([math_block(periodic)], context, clock, sum_seconds=75))
+
+    assert len(checkins(PeriodicInsert("checkin_1", interval=60, max_inserts=4))) == 3
+    clock.now = 0
+    made_up = checkins(PeriodicInsert("checkin_1", interval=60, min_inserts=4, max_inserts=4))
+    assert [t for t, _ in made_up] == [75, 160, 245, 330]
+
+
+def test_min_inserts_catches_up_instead_of_skipping(clock):
+    # Sums of 130 s cover two due moments each; without min_inserts the
+    # missed ones are dropped, with it they run at later gaps or at the end.
+    context = AgendaContext(registry=make_registry())
+    skipping = inserts(run([math_block(PeriodicInsert("checkin_1", interval=60), seconds=400)],
+                           context, clock, sum_seconds=130))
+    assert [t for t, _ in skipping] == [130, 270]
+
+    clock.now = 0
+    context = AgendaContext(registry=make_registry())
+    slot = math_block(PeriodicInsert("checkin_1", interval=60, min_inserts=4), seconds=400)
+    catching_up = inserts(run([slot], context, clock, sum_seconds=130))
+    assert [t for t, _ in catching_up] == [130, 270, 410, 420]
+
+
+def test_min_inserts_runs_missing_ones_when_the_slot_runs_out_of_dialogs(clock):
+    context = AgendaContext(registry=make_registry(steps=2))
+    slot = math_block(PeriodicInsert(["checkin_1", "checkin_2"], interval=60, min_inserts=2))
+
+    ran = run([slot], context, clock)
+
+    assert ran == [(0, "sum_1"), (45, "sum_2"), (90, "checkin_1"), (100, "checkin_2")]
+
+
+def test_inserts_never_run_back_to_back_while_the_slot_has_dialogs(clock):
+    context = AgendaContext(registry=make_registry())
+    slot = math_block(PeriodicInsert("checkin_1", interval=60, min_inserts=3), seconds=400)
+
+    ran = run([slot], context, clock, sum_seconds=200)
+
+    ids = [d for _, d in ran]
+    assert all(not (a.startswith("checkin") and b.startswith("checkin")) for a, b in zip(ids[:-2], ids[1:-1]))
+    assert len(inserts(ran)) == 3
+
+
+def test_min_inserts_gives_up_on_dialogs_that_never_qualify(clock, caplog):
+    context = AgendaContext(registry=make_registry())
+    slot = math_block(PeriodicInsert("does_not_exist", interval=60, min_inserts=3), seconds=150)
+
+    with caplog.at_level(logging.WARNING):
+        ran = run([slot], context, clock)
+
+    assert inserts(ran) == []
+    assert "only 0 of the 3 required inserts could run" in caplog.text
+
+
+def test_skipped_inserts_do_not_count_toward_max_inserts(clock):
+    context = AgendaContext(registry=make_registry())
+    slot = math_block(PeriodicInsert(["does_not_exist", "checkin_1"], interval=60, max_inserts=1))
+
+    ran = run([slot], context, clock)
+
+    # 90 s: does_not_exist is skipped; 135 s: checkin_1 runs, and is the only one
+    assert inserts(ran) == [(135, "checkin_1")]
+
+
+def test_reused_agenda_restarts_the_timer(clock):
+    slot = math_block(PeriodicInsert("checkin_1", interval=60), seconds=150)
+
+    first = run([slot], AgendaContext(registry=make_registry()), clock)
+    clock.now += 1000
+    second = run([slot], AgendaContext(registry=make_registry()), clock)
+
+    start = second[0][0]
+    assert [t for t, _ in inserts(first)] == [90, 145]
+    assert [t - start for t, _ in inserts(second)] == [90, 145]
+
+
+def test_custom_slot_gets_inserts_by_setting_periodic(clock):
+    class SumSlot(AgendaItem):
+        def __init__(self):
+            self.bounds = SlotBounds(count_max=None, duration_min=120, duration_max=120)
+            self.periodic = PeriodicInsert("checkin_1", interval=60)
+
+        def resolve(self, context):
+            return NarrativeSlot(thread="math").resolve(context)
+
+    ran = run([SumSlot()], AgendaContext(registry=make_registry()), clock)
+
+    assert inserts(ran) == [(90, "checkin_1")]
+
+
+def test_periodic_is_ignored_on_an_item_without_bounds(clock):
+    class Once(AgendaItem):
+        bounds = None
+        periodic = PeriodicInsert("checkin_1", interval=60, first_after=0)
+
+        def resolve(self, context):
+            return context.registry.get_by_id("sum_1")
+
+    ran = run([Once()], AgendaContext(registry=make_registry()), clock)
+
+    assert ran == [(0, "sum_1")]
+
+
+@pytest.mark.parametrize("slot_type, extra, cls", [
+    ("narrative_slot", {"thread": "math"}, NarrativeSlot),
+    ("chitchat_slot", {}, ChitchatSlot),
+    ("functional_slot", {"functional_type": "math"}, FunctionalSlot),
+])
+def test_coerce_slot_with_periodic(slot_type, extra, cls):
+    item = coerce_agenda_item({
+        "type": slot_type, **extra,
+        "bounds": {"duration_max": 300},
+        "periodic": {"dialog_id": "checkin_1", "interval": 60, "min_inserts": 4, "max_inserts": 4, "align": "spacing"},
+    })
+
+    assert isinstance(item, cls)
+    assert item.periodic.to_dict() == {
+        "dialog_ids": ["checkin_1"], "interval": 60, "first_after": 60, "max_inserts": 4, "min_inserts": 4,
+        "align": "spacing",
+    }
+
+
+def test_coerce_slot_without_periodic_has_none():
+    assert coerce_agenda_item({"type": "narrative_slot", "thread": "math"}).periodic is None
+
+
+def test_coerce_periodic_on_item_that_does_not_repeat_raises():
+    with pytest.raises(ValueError):
+        coerce_agenda_item({"type": "dialog_ref", "id": "x", "periodic": {"dialog_id": "checkin_1", "interval": 60}})
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"dialog_ids": [], "interval": 60},
+    {"dialog_ids": "checkin_1", "interval": 0},
+    {"dialog_ids": "checkin_1", "interval": None},
+    {"dialog_ids": "checkin_1", "interval": 60, "first_after": -1},
+    {"dialog_ids": "checkin_1", "interval": 60, "max_inserts": -1},
+    {"dialog_ids": "checkin_1", "interval": 60, "min_inserts": -1},
+    {"dialog_ids": "checkin_1", "interval": 60, "min_inserts": 3, "max_inserts": 2},
+    {"dialog_ids": "checkin_1", "interval": 60, "align": "sometimes"},
+])
+def test_invalid_arguments_raise(kwargs):
+    with pytest.raises(ValueError):
+        PeriodicInsert(**kwargs)

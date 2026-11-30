@@ -48,6 +48,31 @@ By default, a slot resolves exactly once — you get one dialog out of it, then 
 - `count_min` / `duration_min` — a floor: keep going until at least this many runs, or this much time, has happened.
 - `count_max` / `duration_max` — a hard ceiling: never exceed this, even if the floor isn't met yet.
 
+Durations are in seconds, and they are only checked between dialogs: a dialog that is running when the time is up still finishes.
+
+### Inserting a dialog every so many seconds
+
+Any slot that repeats (`narrative_slot`, `chitchat_slot`, `functional_slot`) can get a `periodic` option, which inserts a dialog between the slot's dialogs at a regular interval. For example, a 5-minute math block with a check-in after every minute:
+
+```json
+{
+  "type": "narrative_slot",
+  "thread": "math",
+  "bounds": {"count_max": null, "duration_min": 300, "duration_max": 300},
+  "periodic": {"dialog_ids": ["checkin_1", "checkin_2"], "interval": 60, "max_inserts": 4}
+}
+```
+
+In Python, pass `periodic=PeriodicInsert(["checkin_1", "checkin_2"], interval=60, max_inserts=4)` (from `nardial.agenda.periodic`). A custom slot gets the same behaviour by setting `self.periodic` next to its `self.bounds`.
+
+- A running dialog is never interrupted: a check-in that is due comes at the next gap between dialogs, so it can be a little late when a dialog runs long. Check-ins missed during one long dialog are not stacked; only one is held.
+- `dialog_ids` take turns (a single `"dialog_id"` works too). Use a functional dialog to insert the same dialog more than once: chitchat and narrative dialogs only run once per participant.
+- `first_after` sets when the first insert comes (default: after one `interval`), and `max_inserts` caps how many there are.
+- `min_inserts` guarantees a minimum. Check-ins missed during a long dialog are then made up at the next gaps instead of dropped, and if the slot ends (time up, or nothing left to pick) with too few, the missing ones run right away before the agenda moves on, even if that goes past `duration_max`. Set `min_inserts` and `max_inserts` to the same number to get exactly that many. A check-in that doesn't exist or isn't eligible can't be forced; it is skipped with a warning.
+- Two check-ins never come straight after each other while the slot still has dialogs of its own; only check-ins made up at the end can.
+- `align` is `"schedule"` (default: aim for 60, 120, 180 s, ... from the start) or `"spacing"` (wait a full `interval` after each insert has finished).
+- The slot stops when its `bounds` say so. Inserts do not count towards `count_min` / `count_max`, but their time does count towards `duration_min` / `duration_max`.
+
 ### Session Plans — a different agenda per session number
 
 Instead of one fixed agenda, a `SessionPlan` lets you author a different agenda for session 1, session 2, and so on — say, a full introduction the first time, then a lighter check-in every time after. Sessions without their own explicit entry fall back to whichever template has the highest session number, so you don't have to author one for every future session — just the ones that differ from your steady state.

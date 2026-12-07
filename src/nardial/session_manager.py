@@ -2,19 +2,20 @@ import json
 import os
 import signal
 import threading
+from datetime import datetime
 
 import numpy as np
 import asyncio
 
-from nardial.agenda.items import AgendaContext
-from nardial.agenda.resolver import resolve_agenda
+from nardial.agenda.items import AgendaContext, DialogRef, coerce_agenda_item
+from nardial.agenda.resolver import SlotProgress, iter_agenda, resolve_agenda  # noqa: F401 (resolve_agenda re-exported)
 from nardial.agenda.session_plan import load_session_plan
 from nardial.controls import SessionControl
 from nardial.conversation_agent import ConversationAgent
 from nardial.conversation_state import ConversationState
 from nardial.dialog_registry import DialogRegistry
 from nardial.eligibility import is_dialog_eligible
-from nardial.session_log import SessionHistory
+from nardial.session_log import TIMESTAMP_FORMAT, SessionHistory
 
 from nardial.authoring import load_dialog_registry, load_dialog_types
 from nardial.events import EventBus
@@ -72,6 +73,9 @@ class SessionManager:
         # _build_agenda_context()) so a crash-free session behaves identically
         # to before this attribute existed.
         self._resume_completed_ids: set = set()
+        # Events the incomplete session logged before it was stopped; used to find where on the
+        # agenda to continue (see _resume_position()).
+        self._resume_events: list = []
 
         self.conversation_state = ConversationState(participant_id=participant_id)
 
@@ -90,7 +94,12 @@ class SessionManager:
                 # for this session_id raises KeyError.
                 self.conversation_state.sessions.append(incomplete)
                 self.session_id = incomplete.session_id
-                self._resume_completed_ids = set(incomplete.dialog_ids or [])
+                self._resume_events = list(incomplete.events or [])
+                # A dialog that was interrupted (started, never ended) is not done: it may run again.
+                interrupted = self._interrupted_dialog_ids(self._resume_events)
+                self._resume_completed_ids = set(incomplete.dialog_ids or []) - interrupted
+                if interrupted:
+                    print(f"[INFO] Interrupted dialog(s) that may run again: {sorted(interrupted)}")
                 print(f"[INFO] Resuming incomplete session_id={self.session_id}; "
                       f"{len(self._resume_completed_ids)} dialog(s) already completed: "
                       f"{sorted(self._resume_completed_ids)}")
@@ -344,7 +353,17 @@ class SessionManager:
     async def _run_dialogs(self, agenda, session_history, control):
         """Run the agenda's dialogs in order, recording their start and end in ``session_history``."""
         context = self._build_agenda_context()
-        for dialog in resolve_agenda(agenda, context):
+        start_index, progress = self._resume_position(agenda)
+        if self._resume_events or self._resume_completed_ids:
+            resume_event = {"role": "system", "type": "session_resume", "agenda_index": start_index}
+            if start_index in progress:
+                resume_event["slot_dialogs"] = progress[start_index].count
+                resume_event["slot_seconds"] = round(progress[start_index].elapsed)
+            session_history.append(resume_event)
+            print(f"[INFO] Resuming at agenda item {start_index}"
+                  + (f" ({progress[start_index].count} dialog(s), {progress[start_index].elapsed:.0f}s already done)"
+                     if start_index in progress else ""))
+        for agenda_index, dialog in iter_agenda(agenda, context, start_index=start_index, progress=progress):
             if control is not None:
                 await control.wait_until_running()
 
@@ -367,7 +386,8 @@ class SessionManager:
             session_history.append({
                 "role": "system",
                 "type": "dialog_start",
-                "dialog_id": dialog.dialog_id
+                "dialog_id": dialog.dialog_id,
+                "agenda_index": agenda_index,
             })
 
             dialog.set_event_bus(self._bus)
@@ -397,6 +417,105 @@ class SessionManager:
 
             self.conversation_state.completed_dialogs.append(dialog.dialog_id)
             context.mark_completed(dialog.dialog_id)
+
+    def _resume_position(self, agenda):
+        """Where on the agenda a resumed session continues: ``(start_index, progress)``.
+
+        Each ``dialog_start`` logs the agenda item it came from (``agenda_index``). The session
+        continues at the item of the last dialog that started, with that item's progress (dialogs
+        finished, seconds spent) so a timed slot only runs for its remaining time; items before it
+        are done. A dialog that was interrupted does not count as finished, so it can run again. Sessions logged before ``agenda_index`` existed continue after the last fixed
+        dialog (plain dialog id) that already ran, so earlier slots are not run again.
+        """
+        if not self._resume_events and not self._resume_completed_ids:
+            return 0, {}
+
+        starts = [e for e in self._resume_events
+                  if isinstance(e, dict) and e.get("type") == "dialog_start"
+                  and isinstance(e.get("agenda_index"), int)]
+        if starts:
+            index = starts[-1]["agenda_index"]
+            if 0 <= index < len(agenda):
+                count = self._finished_per_agenda_item(self._resume_events).get(index, 0)
+                elapsed = self._seconds_in_agenda_item(self._resume_events, index)
+                return index, {index: SlotProgress(count=count, elapsed=elapsed)}
+            print(f"[WARN] Logged agenda item {index} is not on this agenda; resuming from the start.")
+            return 0, {}
+
+        last_fixed = None
+        for index, item in enumerate(agenda):
+            try:
+                item = coerce_agenda_item(item)
+            except ValueError:
+                continue
+            if isinstance(item, DialogRef) and item.id in self._resume_completed_ids:
+                last_fixed = index
+        return (last_fixed + 1, {}) if last_fixed is not None else (0, {})
+
+    @staticmethod
+    def _interrupted_dialog_ids(events) -> set:
+        """Ids of dialogs whose last ``dialog_start`` has no ``dialog_end`` after it."""
+        open_ids = set()
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "dialog_start":
+                open_ids.add(event.get("dialog_id"))
+            elif event.get("type") == "dialog_end":
+                open_ids.discard(event.get("dialog_id"))
+        return {dialog_id for dialog_id in open_ids if dialog_id}
+
+    @staticmethod
+    def _finished_per_agenda_item(events) -> dict:
+        """How many dialogs finished (``dialog_end`` logged) per ``agenda_index``."""
+        finished = {}
+        current = None
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "dialog_start":
+                current = event
+            elif event.get("type") == "dialog_end" and current is not None \
+                    and current.get("dialog_id") == event.get("dialog_id"):
+                index = current.get("agenda_index")
+                if isinstance(index, int):
+                    finished[index] = finished.get(index, 0) + 1
+                current = None
+        return finished
+
+    @staticmethod
+    def _seconds_in_agenda_item(events, index) -> float:
+        """Seconds the session spent in agenda item ``index``, summed over every run of it.
+
+        Time in an item runs from its first ``dialog_start`` until a dialog from another item
+        starts or the run stops (``session_end``); a run with neither counts up to its last event.
+        """
+        def parse(event):
+            try:
+                return datetime.strptime(event.get("timestamp"), TIMESTAMP_FORMAT)
+            except (TypeError, ValueError):
+                return None
+
+        total = 0.0
+        entered = None
+        last_seen = None
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            when = parse(event)
+            if when is None:
+                continue
+            is_start = event.get("type") == "dialog_start" and isinstance(event.get("agenda_index"), int)
+            if entered is not None and (event.get("type") == "session_end"
+                                        or (is_start and event["agenda_index"] != index)):
+                total += (when - entered).total_seconds()
+                entered = None
+            if entered is None and is_start and event["agenda_index"] == index:
+                entered = when
+            last_seen = when
+        if entered is not None and last_seen is not None:
+            total += (last_seen - entered).total_seconds()
+        return max(total, 0.0)
 
     def _log_session_end(self, completed: bool, reason: str) -> None:
         """Log the session_end event, once per session."""

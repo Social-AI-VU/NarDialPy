@@ -377,6 +377,8 @@ manager = SessionManager(
 manager.run()
 ```
 
+The session continues where it was on the agenda: at the agenda item of the last dialog that started. Agenda items before it are not run again, and a slot continues with what it has left: a slot with `count_max: 3` that already finished 2 dialogs runs 1 more, and a timed slot only runs for its remaining time (worked out from the timestamps in the log). A dialog that was interrupted (a `dialog_start` without a `dialog_end`) does not count as done: it can be picked again and starts from the beginning. Variables (`set_variable`) are kept in Redis; without a running Redis server, a name asked before the stop is not known after it. Pass the same agenda as in the stopped run, since the position is stored as an index into it. Sessions logged by earlier versions (without `agenda_index`) continue after the last plain dialog id on the agenda that already ran.
+
 See [Developer Flow](docs/DEVELOPER_README.md) for more on session/state handling.
 
 ### Session log
@@ -393,7 +395,7 @@ Each session holds its moves as `events`, each with a `timestamp` in local time:
   "metadata": {},
   "started_at": "2026-05-06 15:46:58",
   "events": [
-    {"timestamp": "2026-05-06 15:46:58", "role": "system", "type": "dialog_start", "dialog_id": "riddle_1"},
+    {"timestamp": "2026-05-06 15:46:58", "role": "system", "type": "dialog_start", "dialog_id": "riddle_1", "agenda_index": 1},
     {"timestamp": "2026-05-06 15:46:59", "role": "robot", "type": "say", "character": "eddy", "text": "Riddle 1: What has keys but can't open locks?"},
     {"timestamp": "2026-05-06 15:47:02", "role": "robot", "type": "ask_open", "character": "eddy", "question": "What's your answer?"},
     {"timestamp": "2026-05-06 15:47:03", "role": "system", "type": "control", "action": "skip_listen"},
@@ -430,9 +432,10 @@ Other system events:
 
 | Event | Meaning |
 |---|---|
-| `dialog_start` / `dialog_end` | A dialog starts or ends. `dialog_end` has an `error` field when the dialog failed (the session then continues with the next dialog). |
+| `dialog_start` / `dialog_end` | A dialog starts or ends. `dialog_start` has the `agenda_index` of the agenda item the dialog came from (0 is the first item). `dialog_end` has an `error` field when the dialog failed (the session then continues with the next dialog). |
 | `control` | The researcher used a [pause or skip control](#pause-and-skip-controls): `action` is `pause`, `resume` or `skip_listen`. A session that starts paused begins with `"action": "pause", "start_paused": true`. |
-| `session_end` | Always the last event. `completed` is `true` with `"reason": "completed"` when the agenda finished; otherwise `false`, with `"reason": "stopped"` (Ctrl+C, also when the SIC framework handles it) or `"error: <type>: <message>"` when the program crashed. A session killed outright has no `session_end`. Sessions saved by earlier versions have an `ended_at` field instead. |
+| `session_resume` | The session continues after it was stopped (`resume=True`), at agenda item `agenda_index`. When that item is a slot, `slot_dialogs` and `slot_seconds` say how many dialogs it already finished and how long it ran. |
+| `session_end` | Always the last event of a run. `completed` is `true` with `"reason": "completed"` when the agenda finished; otherwise `false`, with `"reason": "stopped"` (Ctrl+C, also when the SIC framework handles it) or `"error: <type>: <message>"` when the program crashed. A session killed outright has no `session_end`. Sessions saved by earlier versions have an `ended_at` field instead. |
 
 ---
 

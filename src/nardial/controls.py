@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Callable
 
 from nardial.events.bus import EventBus
 from nardial.events.sources import KeyboardSource
@@ -57,6 +58,23 @@ class SessionControl:
         self._bus: EventBus | None = None
         self._sub = None
         self._task: asyncio.Task | None = None
+        # Called with the action name ("pause", "resume", "skip_listen") when one is used,
+        # e.g. by SessionManager to log it.
+        self._listeners: list[Callable[[str], None]] = []
+
+    def add_listener(self, listener: Callable[[str], None]) -> None:
+        self._listeners.append(listener)
+
+    def remove_listener(self, listener: Callable[[str], None]) -> None:
+        if listener in self._listeners:
+            self._listeners.remove(listener)
+
+    def _notify(self, action: str) -> None:
+        for listener in list(self._listeners):
+            try:
+                listener(action)
+            except Exception:
+                logger.exception("SessionControl: listener for %r failed", action)
 
     # ------------------------------------------------------------------
     # Actions
@@ -74,11 +92,13 @@ class SessionControl:
         self._running.clear()
         self._paused.set()
         print(f"[INFO] Session paused. Press {self._triggers_for('toggle_pause')} to continue.")
+        self._notify("pause")
 
     def resume(self) -> None:
         self._paused.clear()
         self._running.set()
         print("[INFO] Session resumed.")
+        self._notify("resume")
 
     def toggle_pause(self) -> None:
         self.resume() if self.paused else self.pause()
@@ -86,6 +106,7 @@ class SessionControl:
     def skip_listen(self) -> None:
         """Stop the current listen early, keeping what was heard so far. No-op when not listening."""
         self._skip.set()
+        self._notify("skip_listen")
 
     def action_for(self, event) -> str | None:
         """The action bound to ``event``, or None."""

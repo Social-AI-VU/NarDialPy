@@ -1,5 +1,7 @@
 import json
 import os
+import signal
+import threading
 
 import numpy as np
 import asyncio
@@ -12,6 +14,7 @@ from nardial.conversation_agent import ConversationAgent
 from nardial.conversation_state import ConversationState
 from nardial.dialog_registry import DialogRegistry
 from nardial.eligibility import is_dialog_eligible
+from nardial.session_log import SessionHistory
 
 from nardial.authoring import load_dialog_registry, load_dialog_types
 from nardial.events import EventBus
@@ -45,8 +48,8 @@ class SessionManager:
         :param reset_history_from_session: When set, destructively truncates this
             participant's persisted history from this 1-based session number onward
             before the new session starts. Irreversible.
-        :param resume: When True, checks for an incomplete session (one whose `ended_at`
-            is still `None`, e.g. left behind by a crash) and resumes it by reusing its
+        :param resume: When True, checks for an incomplete session (one without a completed
+            `session_end` event, e.g. left behind by Ctrl+C or a crash) and resumes it by reusing its
             session id and skipping the dialogs it already ran. Proceeds as a fresh
             session when no incomplete session is found.
         :param dialog_types_path: Optional path to a JSON file or directory of custom
@@ -236,9 +239,11 @@ class SessionManager:
         agent's orchestrator is disconnected (providers closed) even if
         the session raises an exception.
         """
+        restore_stop_handlers = self._install_stop_handlers()
         try:
             asyncio.run(self.run_async())
         finally:
+            restore_stop_handlers()
             # Attempt best-effort graceful shutdown of provider resources.
             try:
                 if hasattr(self.agent, "orchestrator") and self.agent.orchestrator is not None:
@@ -291,7 +296,53 @@ class SessionManager:
         if not self.session_agenda:
             print("[INFO] Session agenda is empty, running all dialogs.")
 
-        session_history = []
+        # Every event is timestamped and saved to participants/<id>.json as it happens,
+        # so the log is complete up to the moment the interaction is stopped.
+        session_history = SessionHistory(
+            on_append=lambda event: self.conversation_state.record_event(self.session_id, event)
+        )
+        self._session_history = session_history
+        self._session_end_logged = False
+
+        # Pause, resume and skip_listen are logged when they are used.
+        def on_control(action):
+            session_history.append({"role": "system", "type": "control", "action": action})
+
+        if control is not None:
+            control.add_listener(on_control)
+            if control.paused:
+                session_history.append({"role": "system", "type": "control", "action": "pause",
+                                        "start_paused": True})
+        try:
+            await self._run_dialogs(agenda, session_history, control)
+        except BaseException as e:
+            # Stopped (Ctrl+C) or crashed: log why. Not completed, so resume=True can continue it.
+            self._log_session_end(completed=False, reason=self._stop_reason(e))
+            raise
+        finally:
+            if control is not None:
+                control.remove_listener(on_control)
+
+        if control is not None:
+            await self.agent.orchestrator.stop_controls()
+
+        print(json.dumps(session_history, indent=2))
+        print("Topics of interest:", self.conversation_state.topics_of_interest)
+
+        # Condense topics_of_interest into single-word keywords
+        topics_of_interest = await self.condense_topics(self.conversation_state.topics_of_interest)
+
+        self._log_session_end(completed=True, reason="completed")
+        self.conversation_state.end_session(
+            self.session_id,
+            completed_ids=self.conversation_state.completed_dialogs,
+            user_model=self.conversation_state.user_model,
+            topics_of_interest=topics_of_interest
+        )
+        self.conversation_state.save()
+
+    async def _run_dialogs(self, agenda, session_history, control):
+        """Run the agenda's dialogs in order, recording their start and end in ``session_history``."""
         context = self._build_agenda_context()
         for dialog in resolve_agenda(agenda, context):
             if control is not None:
@@ -322,6 +373,7 @@ class SessionManager:
             dialog.set_event_bus(self._bus)
 
             # dialog.run is async; await it directly inside the session event loop.
+            error = None
             try:
                 await dialog.run(
                     self.agent,
@@ -332,33 +384,100 @@ class SessionManager:
                 )
             except Exception as e:
                 print(f"[ERROR] Running dialog {dialog.dialog_id} failed: {e}")
+                error = f"{type(e).__name__}: {e}"
 
-            session_history.append({
+            dialog_end = {
                 "role": "system",
                 "type": "dialog_end",
                 "dialog_id": dialog.dialog_id
-            })
+            }
+            if error:
+                dialog_end["error"] = error
+            session_history.append(dialog_end)
 
             self.conversation_state.completed_dialogs.append(dialog.dialog_id)
             context.mark_completed(dialog.dialog_id)
 
-        if control is not None:
-            await self.agent.orchestrator.stop_controls()
+    def _log_session_end(self, completed: bool, reason: str) -> None:
+        """Log the session_end event, once per session."""
+        history = getattr(self, "_session_history", None)
+        if history is None or getattr(self, "_session_end_logged", False):
+            return
+        self._session_end_logged = True
+        history.append({"role": "system", "type": "session_end", "completed": completed, "reason": reason})
 
-        print(json.dumps(session_history, indent=2))
-        print("Topics of interest:", self.conversation_state.topics_of_interest)
+    # After Ctrl+C, how long the normal shutdown (e.g. SIC's) may take before the process is ended
+    # anyway. None waits indefinitely.
+    STOP_GRACE_SECONDS: float | None = 5.0
 
-        # Condense topics_of_interest into single-word keywords
-        topics_of_interest = await self.condense_topics(self.conversation_state.topics_of_interest)
+    def _install_stop_handlers(self):
+        """Log session_end when the program is stopped with Ctrl+C (or Ctrl+Break/SIGTERM), and make sure
+        the program then really stops.
 
-        self.conversation_state.add_events(self.session_id, session_history)
-        self.conversation_state.end_session(
-            self.session_id,
-            completed_ids=self.conversation_state.completed_dialogs,
-            user_model=self.conversation_state.user_model,
-            topics_of_interest=topics_of_interest
-        )
-        self.conversation_state.save()
+        The SIC framework replaces Python's Ctrl+C handling with its own handler, which shuts down the
+        devices and ends the process (``os._exit``): no exception reaches the session, so it could not
+        log why it ended. This handler goes in front of the one already installed (SIC's or Python's
+        default): it logs the session end and then calls it.
+
+        SIC's shutdown can hang (e.g. while stopping the desktop microphone), and SIC ignores Ctrl+C
+        while it is shutting down. So when the shutdown has not finished after ``STOP_GRACE_SECONDS``,
+        or when Ctrl+C is pressed again, the process is ended at once. Returns a function that puts the
+        previous handlers back.
+        """
+        if threading.current_thread() is not threading.main_thread():
+            return lambda: None  # signal handlers can only be set from the main thread
+        previous = {}
+        watchdog = []
+
+        def force_exit(message):
+            print(f"[WARN] {message}", flush=True)
+            os._exit(1)
+
+        def handler(signum, frame):
+            if watchdog:
+                force_exit("Stopped again: ending the program now.")
+            self._log_session_end(completed=False, reason="stopped")
+            if self.STOP_GRACE_SECONDS is not None:
+                timer = threading.Timer(
+                    self.STOP_GRACE_SECONDS, force_exit,
+                    args=(f"Shutdown did not finish within {self.STOP_GRACE_SECONDS:g} s: ending the program now.",))
+                timer.daemon = True
+                timer.start()
+                watchdog.append(timer)
+            print("[INFO] Stopping... (press Ctrl+C again to end the program at once)", flush=True)
+            original = previous.get(signum)
+            if callable(original):
+                original(signum, frame)
+            elif original != signal.SIG_IGN:
+                raise KeyboardInterrupt
+
+        signals = [signal.SIGINT, signal.SIGTERM]
+        if hasattr(signal, "SIGBREAK"):  # Ctrl+Break on Windows
+            signals.append(signal.SIGBREAK)
+        for sig in signals:
+            try:
+                previous[sig] = signal.getsignal(sig)
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                previous.pop(sig, None)
+
+        def restore():
+            for timer in watchdog:
+                timer.cancel()  # the program stopped in time
+            for sig, original in previous.items():
+                try:
+                    signal.signal(sig, original if original is not None else signal.SIG_DFL)
+                except (ValueError, OSError):
+                    pass
+
+        return restore
+
+    @staticmethod
+    def _stop_reason(exc: BaseException) -> str:
+        """Why a session ended early, for the session_end event."""
+        if isinstance(exc, (KeyboardInterrupt, asyncio.CancelledError, SystemExit)):
+            return "stopped"
+        return f"error: {type(exc).__name__}: {exc}"
 
     async def condense_topics(self, topics_of_interest):
         """

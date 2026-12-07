@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 
 from nardial.agenda.session_plan import SessionPlan, SessionTemplate
 from nardial.controls import SessionControl
-from nardial.conversation_state import ConversationState
+from nardial.conversation_state import ConversationState, session_completed
 from nardial.session_manager import SessionManager
 
 GREETING_DOC = {
@@ -383,7 +383,7 @@ def test_resume_skips_already_run_dialogs_and_continues_same_session(tmp_path, m
     assert len(data["sessions"]) == 1
     assert data["sessions"][0]["session_id"] == crashed_session_id
     assert data["sessions"][0]["dialog_ids"] == ["greeting_1", "step_1", "step_2", "farewell_1"]
-    assert data["sessions"][0]["ended_at"] is not None
+    assert session_completed(data["sessions"][0])
 
 
 def test_resume_with_nothing_to_resume_behaves_like_fresh_session(tmp_path, monkeypatch, make_mock_agent):

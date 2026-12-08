@@ -6,7 +6,7 @@
     "moves": [
       {
         "type": "say",
-        "text": "Hi! Let's do a riddle round of about a minute. Every 20 seconds I'll check in to see how you're doing."
+        "text": "Hi! Let's do some riddles. Now and then I'll check in to see how you're doing."
       }
     ]
   },
@@ -211,6 +211,58 @@
     ]
   },
   {
+    "id": "fact_octopus",
+    "type": "chitchat",
+    "topics": [
+      "animals"
+    ],
+    "moves": [
+      {
+        "type": "say",
+        "text": "Fun fact: an octopus has three hearts."
+      }
+    ]
+  },
+  {
+    "id": "fact_honey",
+    "type": "chitchat",
+    "topics": [
+      "food"
+    ],
+    "moves": [
+      {
+        "type": "say",
+        "text": "Fun fact: honey never goes bad. People found honey in old Egyptian tombs that could still be eaten."
+      }
+    ]
+  },
+  {
+    "id": "fact_bananas",
+    "type": "chitchat",
+    "topics": [
+      "food"
+    ],
+    "moves": [
+      {
+        "type": "say",
+        "text": "Fun fact: bananas are berries, but strawberries are not."
+      }
+    ]
+  },
+  {
+    "id": "fact_space",
+    "type": "chitchat",
+    "topics": [
+      "space"
+    ],
+    "moves": [
+      {
+        "type": "say",
+        "text": "Fun fact: a day on Venus is longer than a year on Venus."
+      }
+    ]
+  },
+  {
     "id": "checkin_fun",
     "type": "functional",
     "functional_type": "checkin",
@@ -305,7 +357,7 @@
     "moves": [
       {
         "type": "say",
-        "text": "Time's up, that was the riddle round. Thanks for playing!"
+        "text": "That's the end of the riddles. Thanks for playing!"
       }
     ]
   }

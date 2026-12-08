@@ -22,7 +22,7 @@ class PeriodicInsert:
     (`every_dialogs`); give exactly one. It can span:
 
     - one repeating slot: set it as the slot's `periodic` option (e.g.
-      `NarrativeSlot(..., periodic=PeriodicInsert("checkin", every_seconds=60))`,
+      `NarrativeSlot(..., periodic=PeriodicInsert("interlude", every_seconds=60))`,
       or `"periodic": {...}` in JSON). The clock starts with the slot's first
       dialog and only that slot's dialogs are counted.
     - the whole agenda: pass it in `SessionManager(inserts=[...])` (or

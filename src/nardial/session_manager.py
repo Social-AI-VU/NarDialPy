@@ -54,8 +54,8 @@ class SessionManager:
             dialog type definitions (`define_type` docs). Loaded before the dialogs in
             `dialog_json_path`, which may then use these types.
         :param inserts: Optional list of agenda-wide periodic inserts
-            (`PeriodicInsert` instances or their dict form), e.g. a check-in
-            every 2 minutes across all agenda items. A session plan template
+            (`PeriodicInsert` instances or their dict form), e.g. one of a set
+            of selected dialogs every 2 minutes across all agenda items. A session plan template
             with its own `inserts` overrides this list.
         """
         self.session_agenda = session_agenda
@@ -319,7 +319,7 @@ class SessionManager:
             # no ExcludeIfSeenRule at all (e.g. FunctionalDialog). It must not
             # check context.session_completed_ids: this loop appends to that
             # list via mark_completed(), so doing so would stop any dialog
-            # (e.g. a repeated functional check-in) from running twice in one
+            # (e.g. a functional dialog inserted periodically) from running twice in one
             # session. Outside of a resume, _resume_completed_ids is empty.
             if not is_dialog_eligible(dialog, context) or dialog.dialog_id in self._resume_completed_ids:
                 print(f"[DEBUG] Skipped {dialog.dialog_id} (cannot run now)")

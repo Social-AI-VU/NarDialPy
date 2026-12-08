@@ -69,7 +69,7 @@ def test_plain_string_agenda_runs_dialogs_in_order(tmp_path, monkeypatch, make_m
 
 def test_functional_dialog_can_run_more_than_once_in_a_session(tmp_path, monkeypatch, make_mock_agent):
     """Regression: a functional dialog listed several times on the agenda (e.g. a
-    check-in between math blocks) used to run only once per session."""
+    short break between two blocks) used to run only once per session."""
     monkeypatch.chdir(tmp_path)
     dialog_path = write_dialog_json(tmp_path, [GREETING_DOC, CHITCHAT_DOC])
     agent = make_mock_agent()
@@ -89,9 +89,9 @@ def test_functional_dialog_can_run_more_than_once_in_a_session(tmp_path, monkeyp
 def test_periodic_insert_runs_a_functional_dialog_repeatedly(tmp_path, monkeypatch, make_mock_agent):
     monkeypatch.chdir(tmp_path)
     step3 = {**NARRATIVE_STEP2_DOC, "id": "step_3", "position": 3, "moves": [{"type": "say", "text": "Step 3"}]}
-    checkin = {"id": "checkin", "type": "functional", "functional_type": "checkin",
-               "moves": [{"type": "say", "text": "How are you?"}]}
-    dialog_path = write_dialog_json(tmp_path, [NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, step3, checkin])
+    interlude = {"id": "interlude", "type": "functional", "functional_type": "interlude",
+               "moves": [{"type": "say", "text": "Short break!"}]}
+    dialog_path = write_dialog_json(tmp_path, [NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, step3, interlude])
     agent = make_mock_agent()
     # Every dialog says one line; let each line take 10 s on a fake clock
     clock = [0.0]
@@ -107,7 +107,7 @@ def test_periodic_insert_runs_a_functional_dialog_repeatedly(tmp_path, monkeypat
             "type": "narrative_slot",
             "thread": "thread_a",
             "bounds": {"count_min": 3, "count_max": 3},
-            "periodic": {"dialog_id": "checkin", "every_seconds": 20, "first_after": 0},
+            "periodic": {"dialog_id": "interlude", "every_seconds": 20, "first_after": 0},
         }],
         agent=agent,
         dialog_json_path=dialog_path,
@@ -115,43 +115,43 @@ def test_periodic_insert_runs_a_functional_dialog_repeatedly(tmp_path, monkeypat
     )
     manager.run()
 
-    assert say_texts(agent) == ["How are you?", "Step 1", "How are you?", "Step 2", "How are you?", "Step 3"]
+    assert say_texts(agent) == ["Short break!", "Step 1", "Short break!", "Step 2", "Short break!", "Step 3"]
 
 
-def _checkin_session(tmp_path, monkeypatch, make_mock_agent, **manager_kwargs):
-    """Three narrative steps plus a functional check-in; returns (manager, agent)."""
+def _insert_session(tmp_path, monkeypatch, make_mock_agent, **manager_kwargs):
+    """Three narrative steps plus a functional dialog to insert; returns (manager, agent)."""
     monkeypatch.chdir(tmp_path)
     step3 = {**NARRATIVE_STEP2_DOC, "id": "step_3", "position": 3, "moves": [{"type": "say", "text": "Step 3"}]}
-    checkin = {"id": "checkin", "type": "functional", "functional_type": "checkin",
-               "moves": [{"type": "say", "text": "How are you?"}]}
-    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC, NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, step3, checkin])
+    interlude = {"id": "interlude", "type": "functional", "functional_type": "interlude",
+               "moves": [{"type": "say", "text": "Short break!"}]}
+    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC, NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, step3, interlude])
     agent = make_mock_agent()
     manager = SessionManager(agent=agent, dialog_json_path=dialog_path, **manager_kwargs)
     return manager, agent
 
 
 def test_agenda_wide_inserts_run_across_agenda_items(tmp_path, monkeypatch, make_mock_agent):
-    manager, agent = _checkin_session(
+    manager, agent = _insert_session(
         tmp_path, monkeypatch, make_mock_agent,
         session_agenda=["greeting_1", {"type": "narrative_slot", "thread": "thread_a",
                                        "bounds": {"count_min": 3, "count_max": 3}}],
-        inserts=[{"dialog_id": "checkin", "every_dialogs": 2}],
+        inserts=[{"dialog_id": "interlude", "every_dialogs": 2}],
         participant_id="p_agenda_inserts",
     )
     manager.run()
 
     # The greeting counts too; after step 3 the agenda is over, so no insert follows it.
-    assert say_texts(agent) == ["Hello!", "Step 1", "How are you?", "Step 2", "Step 3"]
+    assert say_texts(agent) == ["Hello!", "Step 1", "Short break!", "Step 2", "Step 3"]
 
 
 def test_session_plan_template_inserts_replace_the_managers_own(tmp_path, monkeypatch, make_mock_agent):
-    plan = SessionPlan(plan_id="checkins", sessions=[SessionTemplate(
+    plan = SessionPlan(plan_id="inserts", sessions=[SessionTemplate(
         session_index=1,
         agenda=[{"type": "narrative_slot", "thread": "thread_a", "bounds": {"count_min": 3, "count_max": 3}}],
-        inserts=[{"dialog_id": "checkin", "every_dialogs": 1}],
+        inserts=[{"dialog_id": "interlude", "every_dialogs": 1}],
     )])
     (tmp_path / "plan.json").write_text(json.dumps(plan.to_dict()), encoding="utf-8")
-    manager, agent = _checkin_session(
+    manager, agent = _insert_session(
         tmp_path, monkeypatch, make_mock_agent,
         session_agenda=["greeting_1"],
         inserts=[{"dialog_id": "greeting_1", "every_dialogs": 1}],  # replaced by the template's
@@ -160,7 +160,7 @@ def test_session_plan_template_inserts_replace_the_managers_own(tmp_path, monkey
     )
     manager.run()
 
-    assert say_texts(agent) == ["Step 1", "How are you?", "Step 2", "How are you?", "Step 3"]
+    assert say_texts(agent) == ["Step 1", "Short break!", "Step 2", "Short break!", "Step 3"]
 
 
 def test_session_starts_and_stops_orchestrator_controls(tmp_path, monkeypatch, make_mock_agent):

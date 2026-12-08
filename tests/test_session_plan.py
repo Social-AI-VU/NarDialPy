@@ -115,7 +115,7 @@ def test_load_session_plan_surfaces_validation_errors(tmp_path):
 
 def test_template_inserts_round_trip_and_default_to_none():
     template = SessionTemplate(session_index=1, agenda=["greeting_1"],
-                               inserts=[{"dialog_id": "checkin", "every_seconds": 60}])
+                               inserts=[{"dialog_id": "interlude", "every_seconds": 60}])
 
     assert SessionTemplate.from_dict(template.to_dict()).inserts == template.inserts
     assert SessionTemplate(session_index=1).inserts is None
@@ -123,7 +123,7 @@ def test_template_inserts_round_trip_and_default_to_none():
 
 
 def test_validate_catches_invalid_inserts():
-    template = SessionTemplate(session_index=1, inserts=[{"dialog_id": "checkin", "interval": 60}])
+    template = SessionTemplate(session_index=1, inserts=[{"dialog_id": "interlude", "interval": 60}])
 
     errs = template.validate()
 

@@ -6,7 +6,7 @@
     "moves": [
       {
         "type": "say",
-        "text": "Hi! Let's do some riddles. Now and then I'll check in to see how you're doing."
+        "text": "Hi! Let's do some riddles. Now and then I'll tell you a joke in between."
       }
     ]
   },
@@ -263,90 +263,32 @@
     ]
   },
   {
-    "id": "checkin_fun",
+    "id": "joke_1",
     "type": "functional",
-    "functional_type": "checkin",
+    "functional_type": "joke",
     "moves": [
       {
         "type": "say",
-        "text": "Quick check-in!"
+        "text": "Time for a joke between the riddles!"
       },
       {
-        "type": "ask_yesno",
-        "text": "Are you still having fun?",
-        "outcomes": {
-          "yes": "fun",
-          "no": "no_fun"
-        },
-        "default_outcome": "no_answer"
-      },
-      {
-        "type": "branch",
-        "on": "outcome",
-        "cases": {
-          "fun": [
-            {
-              "type": "say",
-              "text": "Great, let's keep going!"
-            }
-          ],
-          "no_fun": [
-            {
-              "type": "say",
-              "text": "Thanks for telling me. It's only a little longer!"
-            }
-          ],
-          "no_answer": [
-            {
-              "type": "say",
-              "text": "No problem, on to the next riddle."
-            }
-          ]
-        }
+        "type": "say",
+        "text": "Why don't skeletons ever fight each other? They don't have the guts."
       }
     ]
   },
   {
-    "id": "checkin_energy",
+    "id": "joke_2",
     "type": "functional",
-    "functional_type": "checkin",
+    "functional_type": "joke",
     "moves": [
       {
         "type": "say",
-        "text": "Another check-in!"
+        "text": "Another joke before the next riddle."
       },
       {
-        "type": "ask_yesno",
-        "text": "Do you still have enough energy for a few more?",
-        "outcomes": {
-          "yes": "energy",
-          "no": "tired"
-        },
-        "default_outcome": "no_answer"
-      },
-      {
-        "type": "branch",
-        "on": "outcome",
-        "cases": {
-          "energy": [
-            {
-              "type": "say",
-              "text": "Awesome!"
-            }
-          ],
-          "tired": [
-            {
-              "type": "say",
-              "text": "Okay, we're almost done anyway."
-            }
-          ],
-          "no_answer": [
-            {
-              "type": "say",
-              "text": "Let's carry on."
-            }
-          ]
-        }
+        "type": "say",
+        "text": "What do you call a sleeping dinosaur? A dino-snore!"
       }
     ]
   },

@@ -51,8 +51,8 @@ class PeriodicInsert:
       the start (60, 120, 180 s, ...; missed inserts are skipped unless
       `min_inserts` is set); `"spacing"` waits a full period after each insert
       has finished.
-    - `count_types` (dialog-based only): only dialogs whose type name
-      (`TYPE_NAME`, e.g. `"math_story"`) is in this list are counted.
+    - `exclude_types` (dialog-based only): dialogs whose type name
+      (`TYPE_NAME`, e.g. `"functional"`) is in this list are not counted.
     - `start_after` / `stop_before` (agenda scope only): the dialog id after
       which the period starts, and the dialog id before which it stops.
     - `eligibility_policy`: checked for each insert instead of the dialog's
@@ -70,7 +70,7 @@ class PeriodicInsert:
     def __init__(self, dialog_ids: Union[str, List[str]], every_seconds: Optional[float] = None,
                  every_dialogs: Optional[int] = None, first_after: Optional[float] = None,
                  min_inserts: Optional[int] = None, max_inserts: Optional[int] = None,
-                 align: str = "schedule", count_types: Union[str, List[str], None] = None,
+                 align: str = "schedule", exclude_types: Union[str, List[str], None] = None,
                  start_after: Optional[str] = None, stop_before: Optional[str] = None,
                  eligibility_policy: Optional[EligibilityPolicy] = None):
         self.dialog_ids = _as_list(dialog_ids) or []
@@ -81,7 +81,7 @@ class PeriodicInsert:
         self.min_inserts = min_inserts
         self.max_inserts = max_inserts
         self.align = align
-        self.count_types = _as_list(count_types)
+        self.exclude_types = _as_list(exclude_types)
         self.start_after = start_after
         self.stop_before = stop_before
         self.eligibility_policy = eligibility_policy
@@ -97,7 +97,7 @@ class PeriodicInsert:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "PeriodicInsert":
         unknown = set(data) - {"dialog_ids", "dialog_id", "every_seconds", "every_dialogs", "first_after",
-                               "min_inserts", "max_inserts", "align", "count_types", "start_after", "stop_before"}
+                               "min_inserts", "max_inserts", "align", "exclude_types", "start_after", "stop_before"}
         if unknown:
             raise ValueError(f"Invalid periodic insert: unknown field(s) {sorted(unknown)}")
         return cls(
@@ -108,7 +108,7 @@ class PeriodicInsert:
             min_inserts=data.get("min_inserts"),
             max_inserts=data.get("max_inserts"),
             align=data.get("align", "schedule"),
-            count_types=data.get("count_types"),
+            exclude_types=data.get("exclude_types"),
             start_after=data.get("start_after"),
             stop_before=data.get("stop_before"),
         )
@@ -126,7 +126,7 @@ class PeriodicInsert:
             "min_inserts": self.min_inserts,
             "max_inserts": self.max_inserts,
             "align": self.align,
-            "count_types": list(self.count_types) if self.count_types else None,
+            "exclude_types": list(self.exclude_types) if self.exclude_types else None,
             "start_after": self.start_after,
             "stop_before": self.stop_before,
         }
@@ -186,8 +186,8 @@ class InsertState:
             self.next_due = now + self.config.every_seconds
 
     def dialog_finished(self, dialog: "MiniDialog") -> None:
-        types = self.config.count_types
-        if types is None or getattr(dialog, "TYPE_NAME", None) in types:
+        excluded = self.config.exclude_types
+        if not excluded or getattr(dialog, "TYPE_NAME", None) not in excluded:
             self.dialogs += 1
 
     def remaining_inserts(self, context) -> Iterator["MiniDialog"]:

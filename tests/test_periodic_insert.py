@@ -238,7 +238,7 @@ def test_coerce_slot_with_periodic(slot_type, extra, cls):
     assert isinstance(item, cls)
     assert item.periodic.to_dict() == {
         "dialog_ids": ["checkin_1"], "every_seconds": 60, "every_dialogs": None, "first_after": 60,
-        "max_inserts": 4, "min_inserts": 4, "align": "spacing", "count_types": None,
+        "max_inserts": 4, "min_inserts": 4, "align": "spacing", "exclude_types": None,
         "start_after": None, "stop_before": None,
     }
 
@@ -307,17 +307,17 @@ def test_every_dialogs_min_inserts_runs_missing_ones_at_the_end_of_the_slot(cloc
     assert ids(ran) == ["sum_1", "sum_2", "checkin_1", "sum_3", "checkin_1"]
 
 
-def test_count_types_only_counts_dialogs_of_those_types(clock):
+def test_exclude_types_are_not_counted(clock):
     greeting = FunctionalDialog(dialog_id="greeting", moves=[], type="greeting")
     agenda = ["greeting", NarrativeSlot(thread="math", bounds=SlotBounds(count_min=2, count_max=2))]
 
     counted_all = run(agenda, AgendaContext(registry=make_registry(greeting)), clock,
                       inserts=[PeriodicInsert("checkin_1", every_dialogs=1)])
-    only_narrative = run(agenda, AgendaContext(registry=make_registry(greeting)), clock,
-                         inserts=[PeriodicInsert("checkin_1", every_dialogs=1, count_types=["narrative"])])
+    without_functional = run(agenda, AgendaContext(registry=make_registry(greeting)), clock,
+                             inserts=[PeriodicInsert("checkin_1", every_dialogs=1, exclude_types=["functional"])])
 
     assert ids(counted_all) == ["greeting", "checkin_1", "sum_1", "checkin_1", "sum_2"]
-    assert ids(only_narrative) == ["greeting", "sum_1", "checkin_1", "sum_2"]
+    assert ids(without_functional) == ["greeting", "sum_1", "checkin_1", "sum_2"]
 
 
 # --- agenda scope ----------------------------------------------------------
@@ -407,7 +407,7 @@ def test_from_dict_rejects_unknown_fields():
 
 
 def test_from_dict_round_trips_through_to_dict():
-    insert = PeriodicInsert(["checkin_1", "checkin_2"], every_dialogs=3, first_after=1, count_types="narrative",
+    insert = PeriodicInsert(["checkin_1", "checkin_2"], every_dialogs=3, first_after=1, exclude_types="functional",
                             start_after="greeting", stop_before="farewell", min_inserts=1, max_inserts=5)
 
     assert PeriodicInsert.from_dict(insert.to_dict()).to_dict() == insert.to_dict()

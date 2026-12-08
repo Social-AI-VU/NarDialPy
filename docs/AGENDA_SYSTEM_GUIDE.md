@@ -50,28 +50,45 @@ By default, a slot resolves exactly once — you get one dialog out of it, then 
 
 Durations are in seconds, and they are only checked between dialogs: a dialog that is running when the time is up still finishes.
 
-### Inserting a dialog every so many seconds
+### Inserting a dialog periodically
 
-Any slot that repeats (`narrative_slot`, `chitchat_slot`, `functional_slot`) can get a `periodic` option, which inserts a dialog between the slot's dialogs at a regular interval. For example, a 5-minute math block with a check-in after every minute:
+A `PeriodicInsert` (from `nardial.agenda.periodic`) puts a dialog, such as a check-in, between other dialogs at a regular period. The period is either time (`every_seconds`) or a number of dialogs (`every_dialogs`); give exactly one of the two. It can span one repeating slot or the whole agenda.
+
+**Within one slot.** Any slot that repeats (`narrative_slot`, `chitchat_slot`, `functional_slot`) can get a `periodic` option. The period starts with the slot's first dialog, and only that slot's dialogs count. For example, a 5-minute math block with a check-in after every minute:
 
 ```json
 {
   "type": "narrative_slot",
   "thread": "math",
   "bounds": {"count_max": null, "duration_min": 300, "duration_max": 300},
-  "periodic": {"dialog_ids": ["checkin_1", "checkin_2"], "interval": 60, "max_inserts": 4}
+  "periodic": {"dialog_ids": ["checkin_1", "checkin_2"], "every_seconds": 60, "max_inserts": 4}
 }
 ```
 
-In Python, pass `periodic=PeriodicInsert(["checkin_1", "checkin_2"], interval=60, max_inserts=4)` (from `nardial.agenda.periodic`). A custom slot gets the same behaviour by setting `self.periodic` next to its `self.bounds`.
+or a check-in after every 3 sums: `"periodic": {"dialog_id": "checkin_1", "every_dialogs": 3}`. In Python, pass `periodic=PeriodicInsert(["checkin_1", "checkin_2"], every_seconds=60, max_inserts=4)`. A custom slot gets the same behaviour by setting `self.periodic` next to its `self.bounds`.
 
-- A running dialog is never interrupted: a check-in that is due comes at the next gap between dialogs, so it can be a little late when a dialog runs long. Check-ins missed during one long dialog are not stacked; only one is held.
+**Across the whole agenda.** For an agenda that mixes short slots, pass the inserts to the session manager: `SessionManager(..., inserts=[PeriodicInsert("checkin_1", every_seconds=120)])`. The period then keeps running from one agenda item into the next. In a session plan, a template can carry its own `"inserts"` list next to its `"agenda"`; it replaces the session manager's inserts for that session (leave it out to keep them, or give `[]` to have none):
+
+```json
+{
+  "session_index": 1,
+  "agenda": ["greeting", {"type": "chitchat_slot"}, {"type": "narrative_slot", "thread": "math"}, "farewell"],
+  "inserts": [{"dialog_id": "checkin_1", "every_seconds": 120, "start_after": "greeting", "stop_before": "farewell"}]
+}
+```
+
+`start_after` and `stop_before` (dialog ids, agenda scope only) set where the period starts and stops. Without them it runs from the first dialog to the end of the agenda.
+
+Options and rules:
+
+- A running dialog is never interrupted: an insert that is due comes at the next gap between dialogs, so a time-based one can be a little late when a dialog runs long. Inserts missed during one long dialog are not stacked; only one is held.
 - `dialog_ids` take turns (a single `"dialog_id"` works too). Use a functional dialog to insert the same dialog more than once: chitchat and narrative dialogs only run once per participant.
-- `first_after` sets when the first insert comes (default: after one `interval`), and `max_inserts` caps how many there are.
-- `min_inserts` guarantees a minimum. Check-ins missed during a long dialog are then made up at the next gaps instead of dropped, and if the slot ends (time up, or nothing left to pick) with too few, the missing ones run right away before the agenda moves on, even if that goes past `duration_max`. Set `min_inserts` and `max_inserts` to the same number to get exactly that many. A check-in that doesn't exist or isn't eligible can't be forced; it is skipped with a warning.
-- Two check-ins never come straight after each other while the slot still has dialogs of its own; only check-ins made up at the end can.
-- `align` is `"schedule"` (default: aim for 60, 120, 180 s, ... from the start) or `"spacing"` (wait a full `interval` after each insert has finished).
-- The slot stops when its `bounds` say so. Inserts do not count towards `count_min` / `count_max`, but their time does count towards `duration_min` / `duration_max`.
+- `first_after` sets when the first insert comes, in seconds or dialogs (default: one period; `0` = before the first dialog). `max_inserts` caps how many there are.
+- `min_inserts` guarantees a minimum. Time-based inserts missed during a long dialog are then made up at the next gaps instead of dropped, and when the period ends (the slot ends, the agenda reaches `stop_before`, or the agenda ends) with too few, the missing ones run right away, even if that goes past a slot's `duration_max`. Set `min_inserts` and `max_inserts` to the same number to get exactly that many. An insert that doesn't exist or isn't eligible can't be forced; it is skipped with a warning.
+- `align` (time only) is `"schedule"` (default: aim for 60, 120, 180 s, ... from the start) or `"spacing"` (wait a full period after each insert has finished).
+- `count_types` (dialogs only) limits which dialogs count, by type name, e.g. `["math_story"]`. By default every dialog counts. Inserts themselves never count, and neither do dialogs reached through `go_to_dialog` (they are part of the dialog that jumped to them).
+- At most one insert runs in each gap, and two inserts never come straight after each other (except ones made up at the end of a period). When a slot's own insert and an agenda-wide one are due at the same gap, the slot's goes first and the other waits for the next gap.
+- A slot stops when its `bounds` say so. Inserts do not count towards `count_min` / `count_max`, but their time does count towards `duration_min` / `duration_max`.
 
 ### Session Plans — a different agenda per session number
 

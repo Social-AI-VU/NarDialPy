@@ -9,7 +9,7 @@ riddles: a riddle you are still answering is never interrupted, so a
 check-in can come a little later than planned. The two check-in dialogs
 take turns.
 
-See the "Inserting a dialog every so many seconds" section of
+See the "Inserting a dialog periodically" section of
 docs/AGENDA_SYSTEM_GUIDE.md for all options.
 
 No cloud services are required: spoken text is printed to the terminal
@@ -86,11 +86,15 @@ if __name__ == "__main__":
         #   - align="schedule" (default) aims for 20, 40 s, ... from the start;
         #     align="spacing" would wait 20 s after each check-in has ended.
         #   - first_after=... would change when the first check-in comes.
+        #   - every_dialogs=3 instead of every_seconds would insert a check-in
+        #     after every 3 riddles.
+        # To span the whole agenda instead of this one slot, pass the insert
+        # to SessionManager(inserts=[PeriodicInsert(...)]).
         # The check-ins are functional dialogs: those may run more than once
         # per session (chitchat and narrative dialogs run only once).
         periodic=PeriodicInsert(
             dialog_ids=["checkin_fun", "checkin_energy"],  # take turns
-            interval=CHECKIN_EVERY,
+            every_seconds=CHECKIN_EVERY,
             # Exactly 2 check-ins: min_inserts makes up a check-in that didn't
             # fit (e.g. because a riddle ran long) right after the round ends.
             min_inserts=2,
@@ -104,7 +108,7 @@ if __name__ == "__main__":
     #   "type": "narrative_slot",
     #   "thread": "riddles",
     #   "bounds": {"count_max": null, "duration_min": 60, "duration_max": 60},
-    #   "periodic": {"dialog_ids": ["checkin_fun", "checkin_energy"], "interval": 20, "min_inserts": 2, "max_inserts": 2}
+    #   "periodic": {"dialog_ids": ["checkin_fun", "checkin_energy"], "every_seconds": 20, "min_inserts": 2, "max_inserts": 2}
     # }
 
     session_agenda = [

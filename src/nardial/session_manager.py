@@ -6,6 +6,7 @@ import asyncio
 
 from nardial.agenda.items import AgendaContext
 from nardial.agenda.resolver import resolve_agenda
+from nardial.agenda.periodic import PeriodicInsert
 from nardial.agenda.session_plan import load_session_plan
 from nardial.controls import SessionControl
 from nardial.conversation_agent import ConversationAgent
@@ -25,7 +26,7 @@ class SessionManager:
 
     def __init__(self, session_agenda: list, agent: ConversationAgent, dialog_json_path: str, participant_id=None,
                  session_plan_path=None, session_index=None, reset_history_from_session=None, resume: bool = False,
-                 dialog_types_path=None):
+                 dialog_types_path=None, inserts=None):
         """
         Initialize a session manager.
 
@@ -52,8 +53,13 @@ class SessionManager:
         :param dialog_types_path: Optional path to a JSON file or directory of custom
             dialog type definitions (`define_type` docs). Loaded before the dialogs in
             `dialog_json_path`, which may then use these types.
+        :param inserts: Optional list of agenda-wide periodic inserts
+            (`PeriodicInsert` instances or their dict form), e.g. a check-in
+            every 2 minutes across all agenda items. A session plan template
+            with its own `inserts` overrides this list.
         """
         self.session_agenda = session_agenda
+        self.inserts = [PeriodicInsert.coerce(insert) for insert in (inserts or [])]
         self.dialog_types_path = dialog_types_path
         if dialog_types_path:
             self.load_dialog_types_from_json(dialog_types_path)
@@ -98,9 +104,11 @@ class SessionManager:
             self.session_id = self.start_session()
 
         if self.session_plan_path:
-            plan_agenda = self._resolve_session_plan_agenda()
-            if plan_agenda is not None:
-                self.session_agenda = plan_agenda
+            template = self._resolve_session_plan_template()
+            if template is not None:
+                self.session_agenda = template.agenda
+                if template.inserts is not None:
+                    self.inserts = [PeriodicInsert.coerce(insert) for insert in template.inserts]
 
         self._bus = None
 
@@ -176,7 +184,12 @@ class SessionManager:
         return self.session_index if self.session_index is not None else self._current_session_number()
 
     def _resolve_session_plan_agenda(self):
-        """Resolve this session's agenda from `session_plan_path`, if set.
+        """This session's agenda from `session_plan_path`, or `None` (see `_resolve_session_plan_template`)."""
+        template = self._resolve_session_plan_template()
+        return template.agenda if template is not None else None
+
+    def _resolve_session_plan_template(self):
+        """Pick this session's `SessionTemplate` from `session_plan_path`, if set.
 
         Returns `None` (leaving `session_agenda` as given) when no plan path
         was set, the plan fails to load, or it defines no templates at all.
@@ -196,7 +209,7 @@ class SessionManager:
 
         print(f"[INFO] Session plan {plan.plan_id!r}: using template for "
               f"session_index={template.session_index} (session_number={session_number})")
-        return template.agenda
+        return template
 
     def _build_agenda_context(self) -> AgendaContext:
         """Assemble the AgendaContext resolve_agenda() resolves this session's agenda against.
@@ -293,7 +306,7 @@ class SessionManager:
 
         session_history = []
         context = self._build_agenda_context()
-        for dialog in resolve_agenda(agenda, context):
+        for dialog in resolve_agenda(agenda, context, inserts=self.inserts):
             if control is not None:
                 await control.wait_until_running()
 

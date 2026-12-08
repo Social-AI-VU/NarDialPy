@@ -50,7 +50,7 @@ class AgendaItem(ABC):
 
     An item that has `bounds` may also have a `periodic` attribute (a
     `PeriodicInsert`): `resolve_agenda()` then inserts a dialog between the
-    item's dialogs every so many seconds. The built-in slots take it as a
+    item's dialogs every so many seconds or dialogs. The built-in slots take it as a
     constructor argument; a custom slot only needs to set `self.periodic`.
     """
 

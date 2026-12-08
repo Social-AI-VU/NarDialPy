@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 
 from nardial.agenda.session_plan import SessionPlan, SessionTemplate
 from nardial.controls import SessionControl
-from nardial.conversation_state import ConversationState
+from nardial.conversation_state import ConversationState, session_completed
 from nardial.session_manager import SessionManager
 
 GREETING_DOC = {
@@ -383,7 +383,7 @@ def test_resume_skips_already_run_dialogs_and_continues_same_session(tmp_path, m
     assert len(data["sessions"]) == 1
     assert data["sessions"][0]["session_id"] == crashed_session_id
     assert data["sessions"][0]["dialog_ids"] == ["greeting_1", "step_1", "step_2", "farewell_1"]
-    assert data["sessions"][0]["ended_at"] is not None
+    assert session_completed(data["sessions"][0])
 
 
 def test_resume_with_nothing_to_resume_behaves_like_fresh_session(tmp_path, monkeypatch, make_mock_agent):
@@ -432,3 +432,167 @@ def test_resume_false_default_does_not_check_for_incomplete_sessions(tmp_path, m
     manager.run()
 
     assert say_texts(agent) == ["Hello!"]
+
+
+def _seed_stopped_session(tmp_path, participant_id, dialog_ids, events):
+    """A session that was stopped (Ctrl+C) after logging `events`."""
+    seed = ConversationState(base_dir=str(tmp_path), participant_id=participant_id)
+    session_id = seed.start_session(participant_id=participant_id, run_id="stopped_run")
+    for dialog_id in dialog_ids:
+        seed.add_dialog_id(session_id, dialog_id)
+    seed.add_events(session_id, events)
+    seed.save_participant_transcript(seed.participant_id)
+    return session_id
+
+
+def _start(dialog_id, index, timestamp):
+    return {"timestamp": timestamp, "role": "system", "type": "dialog_start", "dialog_id": dialog_id,
+            "agenda_index": index}
+
+
+def _end(dialog_id, timestamp):
+    return {"timestamp": timestamp, "role": "system", "type": "dialog_end", "dialog_id": dialog_id}
+
+
+STOPPED = {"role": "system", "type": "session_end", "completed": False, "reason": "stopped"}
+
+
+def test_dialog_start_logs_its_agenda_index(tmp_path, monkeypatch, make_mock_agent):
+    monkeypatch.chdir(tmp_path)
+    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC, NARRATIVE_STEP1_DOC, FAREWELL_DOC])
+    manager = SessionManager(
+        session_agenda=["greeting_1", {"type": "narrative_slot", "thread": "thread_a"}, "farewell_1"],
+        agent=make_mock_agent(), dialog_json_path=dialog_path, participant_id="p_index",
+    )
+    manager.run()
+
+    with open(tmp_path / "participants" / "p_index.json", "r", encoding="utf-8") as f:
+        events = json.load(f)["sessions"][0]["events"]
+    starts = [(e["dialog_id"], e["agenda_index"]) for e in events if e["type"] == "dialog_start"]
+    assert starts == [("greeting_1", 0), ("step_1", 1), ("farewell_1", 2)]
+
+
+def test_resume_continues_the_interrupted_slot_instead_of_earlier_slots(tmp_path, monkeypatch, make_mock_agent):
+    """Stopped during the 2nd slot: the 1st slot (chitchat) must not run again on resume."""
+    monkeypatch.chdir(tmp_path)
+    dialog_path = write_dialog_json(
+        tmp_path, [GREETING_DOC, CHITCHAT_DOC, NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, FAREWELL_DOC]
+    )
+    agenda = [
+        "greeting_1",
+        {"type": "chitchat_slot", "bounds": {"count_min": 0, "count_max": 1}},
+        {"type": "narrative_slot", "thread": "thread_a", "bounds": {"count_min": 2, "count_max": 2}},
+        "farewell_1",
+    ]
+    # chitchat_1 is left unused on purpose: before resume knew the agenda position, the
+    # chitchat slot started over and picked it.
+    _seed_stopped_session(tmp_path, "p_slot", ["greeting_1", "step_1"], [
+        _start("greeting_1", 0, "2026-12-07 10:00:00"),
+        _end("greeting_1", "2026-12-07 10:01:00"),
+        _start("step_1", 2, "2026-12-07 10:01:00"),
+        _end("step_1", "2026-12-07 10:01:30"),
+        {**STOPPED, "timestamp": "2026-12-07 10:01:30"},
+    ])
+
+    agent = make_mock_agent()
+    manager = SessionManager(session_agenda=agenda, agent=agent, dialog_json_path=dialog_path,
+                             participant_id="p_slot", resume=True)
+    manager.run()
+
+    assert say_texts(agent) == ["Step 2", "Bye!"]
+    with open(tmp_path / "participants" / "p_slot.json", "r", encoding="utf-8") as f:
+        events = json.load(f)["sessions"][0]["events"]
+    resume = next(e for e in events if e["type"] == "session_resume")
+    assert (resume["agenda_index"], resume["slot_dialogs"], resume["slot_seconds"]) == (2, 1, 30)
+
+
+def test_resume_does_not_restart_a_timed_slot_whose_time_is_used_up(tmp_path, monkeypatch, make_mock_agent):
+    monkeypatch.chdir(tmp_path)
+    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC, NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, FAREWELL_DOC])
+    timed = {"count_min": None, "count_max": None, "duration_min": 60, "duration_max": 60}
+    agenda = ["greeting_1", {"type": "narrative_slot", "thread": "thread_a", "bounds": timed}, "farewell_1"]
+    # 40s in the slot in the first run, 25s after the first resume: 65s >= 60s.
+    _seed_stopped_session(tmp_path, "p_timed", ["greeting_1", "step_1"], [
+        _start("greeting_1", 0, "2026-12-07 10:00:00"),
+        _start("step_1", 1, "2026-12-07 10:01:00"),
+        {**STOPPED, "timestamp": "2026-12-07 10:01:40"},
+        {"timestamp": "2026-12-07 10:05:00", "role": "system", "type": "session_resume", "agenda_index": 1},
+        _start("step_1", 1, "2026-12-07 10:05:00"),
+        {**STOPPED, "timestamp": "2026-12-07 10:05:25"},
+    ])
+
+    assert SessionManager._seconds_in_agenda_item(
+        ConversationState(base_dir=str(tmp_path), participant_id="p_timed").find_incomplete_session().events, 1
+    ) == 65
+
+    agent = make_mock_agent()
+    SessionManager(session_agenda=agenda, agent=agent, dialog_json_path=dialog_path,
+                   participant_id="p_timed", resume=True).run()
+
+    assert say_texts(agent) == ["Bye!"]
+
+
+def test_resume_of_a_session_logged_without_agenda_index_skips_slots_before_the_last_fixed_dialog(
+        tmp_path, monkeypatch, make_mock_agent):
+    monkeypatch.chdir(tmp_path)
+    dialog_path = write_dialog_json(
+        tmp_path, [GREETING_DOC, CHITCHAT_DOC, NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, FAREWELL_DOC]
+    )
+    agenda = [
+        "greeting_1",
+        {"type": "chitchat_slot", "bounds": {"count_min": 0, "count_max": 1}},
+        "step_1",
+        {"type": "narrative_slot", "thread": "thread_a"},
+        "farewell_1",
+    ]
+    _seed_stopped_session(tmp_path, "p_legacy", ["greeting_1", "step_1"], [
+        {"role": "system", "type": "dialog_start", "dialog_id": "greeting_1"},
+        {"role": "system", "type": "dialog_end", "dialog_id": "greeting_1"},
+        {"role": "system", "type": "dialog_start", "dialog_id": "step_1"},
+        {"role": "system", "type": "dialog_end", "dialog_id": "step_1"},
+    ])
+
+    agent = make_mock_agent()
+    SessionManager(session_agenda=agenda, agent=agent, dialog_json_path=dialog_path,
+                   participant_id="p_legacy", resume=True).run()
+
+    assert say_texts(agent) == ["Step 2", "Bye!"]
+
+
+def test_resume_runs_an_interrupted_dialog_again(tmp_path, monkeypatch, make_mock_agent):
+    """Stopped twice in a slot: the interrupted dialogs are still eligible, so the slot is not empty."""
+    monkeypatch.chdir(tmp_path)
+    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC, NARRATIVE_STEP1_DOC, NARRATIVE_STEP2_DOC, FAREWELL_DOC])
+    agenda = ["greeting_1",
+              {"type": "narrative_slot", "thread": "thread_a", "bounds": {"count_min": 2, "count_max": 2}},
+              "farewell_1"]
+    _seed_stopped_session(tmp_path, "p_interrupted", ["greeting_1", "step_1"], [
+        _start("greeting_1", 0, "2026-12-07 10:00:00"),
+        _end("greeting_1", "2026-12-07 10:00:30"),
+        _start("step_1", 1, "2026-12-07 10:00:30"),
+        {**STOPPED, "timestamp": "2026-12-07 10:00:40"},
+        _start("step_1", 1, "2026-12-07 10:02:00"),
+        {**STOPPED, "timestamp": "2026-12-07 10:02:10"},
+    ])
+
+    agent = make_mock_agent()
+    SessionManager(session_agenda=agenda, agent=agent, dialog_json_path=dialog_path,
+                   participant_id="p_interrupted", resume=True).run()
+
+    assert say_texts(agent) == ["Step 1", "Step 2", "Bye!"]
+
+
+def test_resume_runs_an_interrupted_fixed_dialog_again(tmp_path, monkeypatch, make_mock_agent):
+    monkeypatch.chdir(tmp_path)
+    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC, FAREWELL_DOC])
+    _seed_stopped_session(tmp_path, "p_interrupted_fixed", ["greeting_1"], [
+        _start("greeting_1", 0, "2026-12-07 10:00:00"),
+        {**STOPPED, "timestamp": "2026-12-07 10:00:10"},
+    ])
+
+    agent = make_mock_agent()
+    SessionManager(session_agenda=["greeting_1", "farewell_1"], agent=agent, dialog_json_path=dialog_path,
+                   participant_id="p_interrupted_fixed", resume=True).run()
+
+    assert say_texts(agent) == ["Hello!", "Bye!"]
+

@@ -365,7 +365,7 @@ manager = SessionManager(
 manager.run()
 ```
 
-If a previous run crashed mid-session, pass `resume=True` to continue that same incomplete session (one whose `ended_at` is still `None`) instead of starting a new one — dialogs already completed in it are skipped:
+If a previous run crashed mid-session, pass `resume=True` to continue that same incomplete session (one without a completed `session_end` event: stopped with Ctrl+C, crashed or killed) instead of starting a new one — dialogs already completed in it are skipped:
 
 ```python
 manager = SessionManager(
@@ -377,7 +377,65 @@ manager = SessionManager(
 manager.run()
 ```
 
+The session continues where it was on the agenda: at the agenda item of the last dialog that started. Agenda items before it are not run again, and a slot continues with what it has left: a slot with `count_max: 3` that already finished 2 dialogs runs 1 more, and a timed slot only runs for its remaining time (worked out from the timestamps in the log). A dialog that was interrupted (a `dialog_start` without a `dialog_end`) does not count as done: it can be picked again and starts from the beginning. Variables (`set_variable`) are kept in Redis; without a running Redis server, a name asked before the stop is not known after it. Pass the same agenda as in the stopped run, since the position is stored as an index into it. Sessions logged by earlier versions (without `agenda_index`) continue after the last plain dialog id on the agenda that already ran.
+
 See [Developer Flow](docs/DEVELOPER_README.md) for more on session/state handling.
+
+### Session log
+
+Everything that happens in a session is logged in `participants/<participant_id>.json`. The file is saved after every event, so if you stop the interaction at any point (Ctrl+C, a crash, closing the terminal) it still holds everything up to that moment. After Ctrl+C or a crash the last event is `session_end` with the reason; if the program is killed outright (closing the window, or PyCharm's stop button on Windows) there is no `session_end` at all. To stop a session cleanly from PyCharm, run it in PyCharm's Terminal (`python main.py`) and press Ctrl+C. After Ctrl+C the program ends within `SessionManager.STOP_GRACE_SECONDS` (5 s) even if the shutdown hangs, and pressing Ctrl+C again ends it at once. A session that did not complete is what `resume=True` looks for. Each new session is added to the same file, after the sessions of earlier runs.
+
+Each session holds its moves as `events`, each with a `timestamp` in local time:
+
+```json
+{
+  "session_id": "sess_0001",
+  "participant_id": "P01",
+  "run_id": "run_373632",
+  "metadata": {},
+  "started_at": "2026-05-06 15:46:58",
+  "events": [
+    {"timestamp": "2026-05-06 15:46:58", "role": "system", "type": "dialog_start", "dialog_id": "riddle_1", "agenda_index": 1},
+    {"timestamp": "2026-05-06 15:46:59", "role": "robot", "type": "say", "character": "eddy", "text": "Riddle 1: What has keys but can't open locks?"},
+    {"timestamp": "2026-05-06 15:47:02", "role": "robot", "type": "ask_open", "character": "eddy", "question": "What's your answer?"},
+    {"timestamp": "2026-05-06 15:47:03", "role": "system", "type": "control", "action": "skip_listen"},
+    {"timestamp": "2026-05-06 15:47:04", "role": "user", "type": "answer_open",
+     "text": "I think it's a piano", "intent": "answer_riddle", "entity": null,
+     "interrupted": true},
+    {"timestamp": "2026-05-06 15:47:05", "role": "robot", "type": "ask_yesno", "character": null, "question": "Shall we do another one?"},
+    {"timestamp": "2026-05-06 15:47:08", "role": "user", "type": "answer_yesno",
+     "text": "yeah sure", "intent": "yesno_yes", "entity": null, "interrupted": false,
+     "attempts": [
+       {"timestamp": "2026-05-06 15:47:06", "text": "hmm", "intent": null, "interrupted": false},
+       {"timestamp": "2026-05-06 15:47:08", "text": "yeah sure", "intent": "yesno_yes", "interrupted": false}
+     ]},
+    {"timestamp": "2026-05-06 15:47:08", "role": "system", "type": "dialog_end", "dialog_id": "riddle_1"},
+    {"timestamp": "2026-05-06 15:52:10", "role": "system", "type": "session_end", "completed": true, "reason": "completed"}
+  ],
+  "dialog_ids": ["riddle_1"],
+  "summary": {"user_model": {}, "topics_of_interest": []}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `timestamp` | When the robot started the move (speech, question) or, for answers, when the answer was heard. |
+| `character` | On robot speech and questions: the `character` of the move that spoke, or `null` for the default voice. |
+| `text` | What the robot said (`say`, `say_options`, `llm_followup`); for answers, what the NLU heard in the attempt that was used (`null` when nothing was heard); for system events, a description. |
+| `question` | The question the robot asked (`ask_open`, `ask_yesno`, `ask_options`, `ask_llm`). It is logged when the robot asks it, so it is in the log even if the session is stopped while listening. |
+| `intent` | The intent the NLU recognised in that attempt: how the answer was understood (e.g. `yesno_yes`). |
+| `entity` | The entity found by the NLU (e.g. a Dialogflow parameter) or extracted by the LLM (`llm_extract_entity`). |
+| `interrupted` | `true` when listening was stopped early by pause or `skip_listen` (on the answer and on each attempt). |
+| `attempts` | Every try, with its own `timestamp`, `text`, `intent` and `interrupted`. Only present when the question was asked more than once. |
+
+Other system events:
+
+| Event | Meaning |
+|---|---|
+| `dialog_start` / `dialog_end` | A dialog starts or ends. `dialog_start` has the `agenda_index` of the agenda item the dialog came from (0 is the first item). `dialog_end` has an `error` field when the dialog failed (the session then continues with the next dialog). |
+| `control` | The researcher used a [pause or skip control](#pause-and-skip-controls): `action` is `pause`, `resume` or `skip_listen`. A session that starts paused begins with `"action": "pause", "start_paused": true`. |
+| `session_resume` | The session continues after it was stopped (`resume=True`), at agenda item `agenda_index`. When that item is a slot, `slot_dialogs` and `slot_seconds` say how many dialogs it already finished and how long it ran. |
+| `session_end` | Always the last event of a run. `completed` is `true` with `"reason": "completed"` when the agenda finished; otherwise `false`, with `"reason": "stopped"` (Ctrl+C, also when the SIC framework handles it) or `"error: <type>: <message>"` when the program crashed. A session killed outright has no `session_end`. Sessions saved by earlier versions have an `ended_at` field instead. |
 
 ---
 

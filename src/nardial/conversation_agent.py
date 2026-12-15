@@ -12,6 +12,7 @@ from nardial.providers.vector_store import VectorStoreProvider
 from nardial.providers.screen import ScreenProvider
 from nardial.providers.vad import VADProvider
 from nardial.interaction_orchestrator import InteractionOrchestrator, InteractionConfig
+from nardial.session_log import nlu_attempt
 
 
 class ConversationAgent:
@@ -70,8 +71,17 @@ class ConversationAgent:
             int_config=int_config,
             vad_provider=vad_provider,
         )
-        # Full NLU result of the last ask_open() call, so callers can read the intent/entities.
+        # Full NLU result of the last attempt of the last ask_* call, so callers can read the intent/entities.
         self.last_nlu_result: NLUResult | None = None
+        # Every listen attempt of the last ask_* call ({"timestamp", "transcript", "intent"}), for the session log.
+        self.last_attempts: list[dict] = []
+
+    async def _listen_attempt(self, **kwargs) -> NLUResult:
+        """Listen once and remember the result in ``last_nlu_result`` and ``last_attempts``."""
+        result = await self.orchestrator.listen(**kwargs)
+        self.last_nlu_result = result
+        self.last_attempts.append(nlu_attempt(result))
+        return result
 
     async def say(self, text, **kwargs):
         """
@@ -141,12 +151,14 @@ class ConversationAgent:
             One of: "yes", "no", "dontknow", or None if no valid response.
         """
         keywords = self.orchestrator.interaction_conf.get_yesno_keywords()
+        self.last_nlu_result = None
+        self.last_attempts = []
         attempts = 0
         while attempts < max_attempts:
             await self.say(question, **kwargs)
-            result = await self.orchestrator.listen(timeout=timeout, context={'answer_yesno': 1},
-                                                    listen_type="ask_yesno", keywords=keywords,
-                                                    listen_settings=listen_settings)
+            result = await self._listen_attempt(timeout=timeout, context={'answer_yesno': 1},
+                                                listen_type="ask_yesno", keywords=keywords,
+                                                listen_settings=listen_settings)
             if result.intent:
                 print(f'context: answer_yesno, recognized_intent: {result.intent}')
                 if result.intent == INTENT_YESNO_YES:
@@ -189,14 +201,14 @@ class ConversationAgent:
             The full NLU result (intent, entities) is kept in ``last_nlu_result``.
         """
         self.last_nlu_result = None
+        self.last_attempts = []
         attempts = 0
         while attempts < max_attempts:
             await self.say(question, **kwargs)
-            result = await self.orchestrator.listen(
+            result = await self._listen_attempt(
                 context={str(context): 1} if context else None, timeout=timeout,
                 listen_type=listen_type, keywords=keywords, listen_settings=listen_settings,
             )
-            self.last_nlu_result = result
             if result.intent:
                 print(f'context: {context}, recognized_intent: {result.intent}')
             if result.transcript:

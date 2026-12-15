@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Union
 
 from nardial.eligibility import EligibilityPolicy, is_dialog_eligible
@@ -117,6 +118,10 @@ class PeriodicInsert:
     def coerce(cls, value: Union["PeriodicInsert", Dict[str, Any]]) -> "PeriodicInsert":
         return value if isinstance(value, PeriodicInsert) else cls.from_dict(value)
 
+    def counts(self, dialog: Optional["MiniDialog"]) -> bool:
+        """Whether `dialog` counts towards `every_dialogs`."""
+        return not self.exclude_types or getattr(dialog, "TYPE_NAME", None) not in self.exclude_types
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "dialog_ids": list(self.dialog_ids),
@@ -155,15 +160,51 @@ class PeriodicInsert:
         return errs
 
 
-class InsertState:
-    """The run-time state of one `PeriodicInsert` during one `resolve_agenda()` pass."""
+@dataclass
+class InsertProgress:
+    """How far a periodic insert got before the session was stopped (used to resume).
 
-    def __init__(self, config: PeriodicInsert, start: float):
+    Times are in seconds the session was running since the period started (time between the stop
+    and the resume is left out). An insert that was interrupted is not in here, so it runs again.
+    """
+    elapsed: float = 0.0
+    dialogs: int = 0    # counted dialogs since the start or the last insert
+    inserted: int = 0
+    last_insert_start: Optional[float] = None
+    last_insert_end: Optional[float] = None
+    stopped: bool = False   # agenda-wide: `stop_before` was reached
+
+
+class InsertState:
+    """The run-time state of one `PeriodicInsert` during one `resolve_agenda()` pass.
+
+    `progress` continues the period of a session that was stopped; without it, it starts at `start`.
+    """
+
+    def __init__(self, config: PeriodicInsert, start: float, progress: Optional[InsertProgress] = None):
         self.config = config
+        if progress is not None:
+            start -= progress.elapsed
         self.next_due = start + config.first_after if config.by_time else None
         self.dialogs = 0    # counted dialogs since the start or the last insert
         self.attempts = 0   # inserts tried, including skipped ones (drives the rotation)
         self.inserted = 0   # inserts that actually ran
+        if progress is not None:
+            self._restore(progress, start)
+
+    def _restore(self, progress: InsertProgress, start: float) -> None:
+        self.dialogs = progress.dialogs
+        self.attempts = self.inserted = progress.inserted
+        if not self.config.by_time or progress.last_insert_start is None:
+            return
+        period = self.config.every_seconds
+        if self.config.align == "spacing":
+            self.next_due = start + progress.last_insert_end + period
+        elif self.config.min_inserts is not None:
+            self.next_due += progress.inserted * period     # missed ones are still due
+        else:
+            while self.next_due <= start + progress.last_insert_start:
+                self.next_due += period
 
     def due(self, now: float) -> bool:
         if self.config.max_inserts is not None and self.inserted >= self.config.max_inserts:
@@ -186,8 +227,7 @@ class InsertState:
             self.next_due = now + self.config.every_seconds
 
     def dialog_finished(self, dialog: "MiniDialog") -> None:
-        excluded = self.config.exclude_types
-        if not excluded or getattr(dialog, "TYPE_NAME", None) not in excluded:
+        if self.config.counts(dialog):
             self.dialogs += 1
 
     def remaining_inserts(self, context) -> Iterator["MiniDialog"]:
@@ -237,8 +277,9 @@ class InsertState:
 class AgendaInsert:
     """An agenda-scope `PeriodicInsert`: active from the start (or `start_after`) until `stop_before`."""
 
-    def __init__(self, config: PeriodicInsert):
+    def __init__(self, config: PeriodicInsert, name: str = "agenda"):
         self.config = config
+        self.name = name
         self.state: Optional[InsertState] = None
         self.stopped = False
 
@@ -249,6 +290,10 @@ class AgendaInsert:
     def start(self, now: float) -> None:
         if self.state is None and not self.stopped:
             self.state = InsertState(self.config, now)
+
+    def restore(self, progress: InsertProgress, now: float) -> None:
+        self.state = InsertState(self.config, now, progress)
+        self.stopped = progress.stopped
 
     def dialog_finished(self, dialog: "MiniDialog", now: float) -> None:
         if self.active:

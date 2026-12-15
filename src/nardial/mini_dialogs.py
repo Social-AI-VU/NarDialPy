@@ -20,6 +20,7 @@ from enum import Enum
 
 from nardial.providers import Message
 from nardial.providers.nlu import NLUResult
+from nardial.session_log import now_timestamp, nlu_attempt
 
 
 class DialogType(Enum):
@@ -59,6 +60,8 @@ class MiniDialog:
         self.topics_of_interest = []
         self.user_model = {}
         self.current_outcome = None
+        # The moves being executed now (a branch nests its sub-moves); used to log the speaking character.
+        self._move_stack = []
 
     def set_event_bus(self, bus: EventBus) -> None:
         """Wire a shared EventBus into this MiniDialog.
@@ -174,20 +177,77 @@ class MiniDialog:
         if all(low != str(x).lower() for x in topics_of_interest):
             topics_of_interest.append(t)
 
-    def _record_robot(self, type_name: str, text: str, **extra):
-        entry = {"role": "robot", "type": type_name, "text": text}
-        entry.update(extra)
+    # Robot events that are speech: they are logged with the character that speaks (null = default voice).
+    SPEECH_TYPES = {MOVE_SAY, MOVE_SAY_OPTIONS, MOVE_ASK_YESNO, MOVE_ASK_OPEN, MOVE_ASK_OPTIONS, MOVE_ASK_LLM,
+                    MOVE_LLM_FOLLOWUP}
+    # Robot events whose text is a question: logged as "question" instead of "text".
+    QUESTION_TYPES = {MOVE_ASK_YESNO, MOVE_ASK_OPEN, MOVE_ASK_OPTIONS, MOVE_ASK_LLM}
+
+    def _current_character(self):
+        """The ``character`` of the move being executed, or None."""
+        stack = getattr(self, "_move_stack", None)
+        return self._get(stack[-1], "character") if stack else None
+
+    def _record(self, role: str, type_name: str, timestamp: Optional[str] = None, **fields):
+        entry = {"timestamp": timestamp or now_timestamp(), "role": role, "type": type_name}
+        if role == "robot" and type_name in self.SPEECH_TYPES:
+            entry["character"] = self._current_character()
+        entry.update(fields)
         self.session_history.append(entry)
 
-    def _record_user(self, type_name: str, text: str, **extra):
-        entry = {"role": "user", "type": type_name, "text": text}
-        entry.update(extra)
-        self.session_history.append(entry)
+    # All robot and user events go through _record_robot / _record_user, the recording methods of
+    # earlier nardial versions. Custom dialog types that call them, and code that wraps them (e.g. a
+    # project's own research logger), keep working and still see every question and answer.
+
+    def _record_robot(self, type_name: str, text: str, **extra):
+        """Record a robot event. For questions (``ask_*``) ``text`` is logged as ``question``."""
+        key = "question" if type_name in self.QUESTION_TYPES else "text"
+        self._record("robot", type_name, **{key: text}, **extra)
+
+    def _record_question(self, type_name: str, question: str, **extra):
+        """Record a question when the robot asks it (before listening for the answer)."""
+        self._record_robot(type_name, question, **extra)
+
+    def _record_user(self, type_name: str, text, **extra):
+        """Record a user event with its ``text``.
+
+        Custom dialog types written for earlier nardial versions call this directly: those events have
+        no NLU data. ``_record_answer()`` adds intent, entity, interrupted and attempts.
+        """
+        self._record("user", type_name, text=text, **extra)
+
+    def _record_answer(self, type_name: str, answer, entity=None, nlu_result=None, attempts=None):
+        """Record the user's answer with the NLU data of the attempt that was used.
+
+        ``text`` is what the NLU heard in that attempt and ``intent`` how it was recognised; without
+        NLU data, ``text`` is ``answer`` (the value the dialog continues with). ``attempts`` is only
+        added when the question was asked more than once. The timestamp is when the used attempt
+        ended. ``nlu_result``/``attempts`` default to the agent's last ask.
+        """
+        if nlu_result is None:
+            nlu_result = getattr(self.conversation_agent, "last_nlu_result", None)
+        if attempts is None:
+            attempts = getattr(self.conversation_agent, "last_attempts", None)
+        if not isinstance(nlu_result, NLUResult):
+            nlu_result = None
+        if not isinstance(attempts, list):
+            attempts = []
+        if entity is None and nlu_result is not None:
+            entity = nlu_result.entity
+        text = (nlu_result.transcript or None) if nlu_result else answer
+        fields = {
+            "intent": nlu_result.intent if nlu_result else None,
+            "entity": entity,
+            # True when listening was stopped early by pause or skip_listen
+            "interrupted": nlu_result.interrupted is True if nlu_result else False,
+        }
+        if len(attempts) > 1:
+            fields["attempts"] = list(attempts)
+        timestamp = attempts[-1].get("timestamp") if attempts else None
+        self._record_user(type_name, text, timestamp=timestamp, **fields)
 
     def _record_system(self, type_name: str, text: str, **extra):
-        entry = {"role": "system", "type": type_name, "text": text}
-        entry.update(extra)
-        self.session_history.append(entry)
+        self._record("system", type_name, text=text, **extra)
 
     def _store_set_variable(self, move, answer: str):
         if not answer:
@@ -317,6 +377,15 @@ class MiniDialog:
 
     async def _dispatch_move(self, move) -> None:
         """Execute a single move dict."""
+        if not hasattr(self, "_move_stack"):
+            self._move_stack = []
+        self._move_stack.append(move)
+        try:
+            await self._dispatch_move_type(move)
+        finally:
+            self._move_stack.pop()
+
+    async def _dispatch_move_type(self, move) -> None:
         move_type = self._get(move, 'type')
         if move_type == MOVE_SAY:
             await self.handle_move_say(move)
@@ -367,9 +436,12 @@ class MiniDialog:
 
     async def _generate_llm_followup(self, user_answer: str, system_prompt: str, voice_settings=None):
         """Call the LLM to generate a contextual followup to the user's answer and speak it."""
-        context_messages = [
-            entry.get("text", "") for entry in self.session_history if entry.get("text") is not None
-        ]
+        context_messages = []
+        for entry in self.session_history:
+            content = next((entry[key] for key in ("text", "question") if entry.get(key) is not None),
+                           None)
+            if content is not None:
+                context_messages.append(content)
         llm_text = await self.conversation_agent.ask_llm(
             user_prompt=user_answer,
             context_messages=context_messages,
@@ -377,14 +449,14 @@ class MiniDialog:
         )
         if llm_text:
             # Respect per-move voice settings when speaking the generated followup
-            await self.conversation_agent.say(llm_text, voice_settings=voice_settings)
             self._record_robot(MOVE_LLM_FOLLOWUP, llm_text)
+            await self.conversation_agent.say(llm_text, voice_settings=voice_settings)
 
     async def handle_move_say(self, move):
         text = self._replace_variables(self._get(move, 'text'))
         voice_settings = self._get_voice_settings(move)
-        await self.conversation_agent.say(text, voice_settings=voice_settings)
         self._record_robot(MOVE_SAY, text)
+        await self.conversation_agent.say(text, voice_settings=voice_settings)
 
     async def handle_move_say_options(self, move):
         move = MoveSayOptions.from_dict(move)
@@ -396,8 +468,8 @@ class MiniDialog:
             raise ValueError("say_options options must be strings")
         choice = self._replace_variables(choice)
         voice_settings = self._get_voice_settings(move)
-        await self.conversation_agent.say(choice, voice_settings=voice_settings)
         self._record_robot(MOVE_SAY_OPTIONS, choice, options=options)
+        await self.conversation_agent.say(choice, voice_settings=voice_settings)
 
     async def handle_move_ask_yesno(self, move):
         move = MoveAskYesNo.from_dict(move)
@@ -410,9 +482,9 @@ class MiniDialog:
             kwargs['timeout'] = timeout
         if move.listen_settings:
             kwargs['listen_settings'] = move.listen_settings
+        self._record_question(MOVE_ASK_YESNO, text)
         answer = await self.conversation_agent.ask_yesno(text, **kwargs)
-        self._record_robot(MOVE_ASK_YESNO, text)
-        self._record_user(MOVE_ANSWER_YESNO, answer)
+        self._record_answer(MOVE_ANSWER_YESNO, answer)
         print(f"User answered: {answer}")
 
         # store answer and interest if configured
@@ -437,14 +509,14 @@ class MiniDialog:
             kwargs['timeout'] = timeout
         if move.listen_settings:
             kwargs['listen_settings'] = move.listen_settings
+        self._record_question(MOVE_ASK_OPEN, text)
         answer = await self.conversation_agent.ask_open(text, context=move.context, **kwargs)
-        self._record_robot(MOVE_ASK_OPEN, text)
-        self._record_user(MOVE_ANSWER_OPEN, answer)
         print(f"User answered: {answer}")
 
         # An entity found by the NLU provider (e.g. Dialogflow) is stored instead of the answer
         nlu_result = getattr(self.conversation_agent, "last_nlu_result", None)
         entity = nlu_result.entity if isinstance(nlu_result, NLUResult) else None
+        logged_answer = answer
         if entity and move.set_variable:
             print(f"Found entity: {entity}")
             self.user_model[move.set_variable] = entity
@@ -452,12 +524,15 @@ class MiniDialog:
         # Optionally clean the answer with the LLM before storing it
         elif move.llm_extract_entity:
             answer = await self._extract_key_entity_llm(text, answer)
+            entity = answer
             if answer:
                 self.user_model[move.set_variable] = answer
 
         # store answer and interests if configured
         else:
             self._store_set_variable(move, answer)
+
+        self._record_answer(MOVE_ANSWER_OPEN, logged_answer, entity=entity)
 
         self._store_interests(move, answer)
 
@@ -481,9 +556,9 @@ class MiniDialog:
             kwargs['timeout'] = timeout
         if move.listen_settings:
             kwargs['listen_settings'] = move.listen_settings
+        self._record_question(MOVE_ASK_OPTIONS, text, options=move.options)
         answer = await self.conversation_agent.ask_options(text, move.options, **kwargs)
-        self._record_robot(MOVE_ASK_OPTIONS, text, options=move.options)
-        self._record_user(MOVE_ANSWER_OPTIONS, answer)
+        self._record_answer(MOVE_ANSWER_OPTIONS, answer)
         print(f"User answered: {answer}")
 
         # store answer if configured
@@ -554,7 +629,7 @@ class MiniDialog:
             result = await agent.orchestrator.listen(timeout=timeout, listen_type="ask_llm",
                                                      listen_settings=listen_settings)
             user_input = result.transcript or ""
-            self._record_user(MOVE_ANSWER_LLM, user_input)
+            self._record_answer(MOVE_ANSWER_LLM, user_input, nlu_result=result, attempts=[nlu_attempt(result)])
 
         for _ in range(max_turns or MAX_LLM_TURNS):
             timeout = remaining_time()
@@ -575,11 +650,12 @@ class MiniDialog:
                 clean = llm_text.replace(quit_signal, "").strip()
                 if clean:
                     # speak with the move's voice settings if provided
-                    await agent.say(clean, voice_settings=voice_settings)
                     self._record_robot(MOVE_SAY, clean)
+                    await agent.say(clean, voice_settings=voice_settings)
                 return
 
             # Ask the user the LLM's text and listen for reply
+            self._record_question(MOVE_ASK_LLM, llm_text)
             await agent.say(llm_text, voice_settings=voice_settings)
             timeout = remaining_time()
             if timeout is not None and timeout <= 0:
@@ -588,10 +664,9 @@ class MiniDialog:
                                                      listen_settings=listen_settings)
             user_input = result.transcript or ""
 
-            # Record the exchange using the provided record types
-            self._record_robot(MOVE_ASK_LLM, llm_text)
+            # Record the answer and keep the exchange as LLM context
             dialog_history.append(Message(role="assistant", content=llm_text))
-            self._record_user(MOVE_ANSWER_LLM, user_input)
+            self._record_answer(MOVE_ANSWER_LLM, user_input, nlu_result=result, attempts=[nlu_attempt(result)])
             dialog_history.append(Message(role="user", content=user_input))
 
             # Optionally store a variable from user's answer

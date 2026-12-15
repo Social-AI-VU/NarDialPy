@@ -1,7 +1,7 @@
 import json
 from unittest.mock import Mock
 
-from nardial.conversation_state import ConversationState
+from nardial.conversation_state import ConversationState, session_completed
 
 
 def test_persists_only_in_participants_directory(tmp_path):
@@ -34,8 +34,17 @@ def test_loads_and_extends_state_from_participant_file(tmp_path):
     # Session transcript history is not auto-loaded into in-memory sessions on init.
     assert len(second.sessions) == 0
 
+    # The session number continues from the sessions saved by earlier runs...
     sid2 = second.start_session(participant_id=second.participant_id, run_id="run_002")
-    assert sid2 == "sess_0001"
+    assert sid2 == "sess_0002"
+    second.end_session(sid2, completed_ids=["story"])
+
+    # ...and saving keeps those earlier sessions instead of overwriting them.
+    with open(tmp_path / "participants" / "alice.json", "r", encoding="utf-8") as f:
+        data = json.load(f)
+    assert [s["session_id"] for s in data["sessions"]] == ["sess_0001", "sess_0002"]
+    assert [s["run_id"] for s in data["sessions"]] == ["run_001", "run_002"]
+    assert data["summary"]["total_sessions"] == 2
 
 
 def test_persists_and_reloads_when_participant_id_is_none(tmp_path):
@@ -153,4 +162,4 @@ def test_find_incomplete_session_returns_the_unended_session(tmp_path):
     assert incomplete is not None
     assert incomplete.session_id == sid4
     assert incomplete.dialog_ids == ["d5"]
-    assert incomplete.ended_at is None
+    assert not session_completed(incomplete)

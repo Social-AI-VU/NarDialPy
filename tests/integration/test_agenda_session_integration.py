@@ -3,6 +3,7 @@ import json
 import pytest
 
 from nardial.agenda.session_plan import SessionPlan, SessionTemplate
+from nardial.conversation_state import session_completed
 from nardial.session_manager import SessionManager
 from nardial.user_model import UserModel
 
@@ -119,7 +120,7 @@ def test_full_mixed_agenda_run_persists_correct_conversation_state(tmp_path, mon
 
     assert len(data["sessions"]) == 1
     session = data["sessions"][0]
-    assert session["ended_at"] is not None
+    assert session_completed(session)
     assert session["dialog_ids"] == ["greeting_1", "step_1", "step_2", "chitchat_1", "llm_1", "farewell_1"]
 
 

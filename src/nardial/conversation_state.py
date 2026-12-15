@@ -1,11 +1,13 @@
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
-from datetime import datetime, timezone
+from datetime import datetime
 import os
 import json
 import re
+import tempfile
 
 from .user_model import UserModel
+from .session_log import now_timestamp
 
 
 class Session:
@@ -29,9 +31,10 @@ class Session:
     metadata : dict, optional
         Arbitrary metadata associated with the session.
     started_at : str, optional
-        ISO timestamp when the session started (auto-generated if not provided).
+        When the session started, ``YYYY-MM-DD HH:MM:SS`` (auto-generated if not provided).
     ended_at : str, optional
-        ISO timestamp when the session ended.
+        Only in sessions saved by earlier versions; kept as is. A session's end is now its
+        ``session_end`` event (see `session_completed()`).
     events : list of dict, optional
         Event history (e.g., dialog start/end, user/system actions).
     dialog_ids : list of str, optional
@@ -48,11 +51,25 @@ class Session:
         self.participant_id = participant_id
         self.run_id = run_id
         self.metadata = metadata or {}
-        self.started_at = started_at or datetime.now(timezone.utc).isoformat()
-        self.ended_at = ended_at
+        self.started_at = started_at or now_timestamp()
+        if ended_at is not None:
+            self.ended_at = ended_at  # from a file saved by an earlier version
         self.events: List[Dict[str, Any]] = events or []
         self.dialog_ids: List[str] = dialog_ids or []
         self.summary: Dict[str, Any] = summary or {}
+
+
+def session_completed(session: Union[Session, Dict[str, Any]]) -> bool:
+    """Whether a session finished: it has a ``session_end`` event with ``completed: true``.
+
+    Sessions saved by earlier versions have no such event; for those, an ``ended_at`` means finished.
+    A session stopped with Ctrl+C, crashed, or killed is not completed, so ``resume=True`` continues it.
+    """
+    data = session.__dict__ if isinstance(session, Session) else session
+    if data.get("ended_at"):
+        return True
+    return any(ev.get("type") == "session_end" and ev.get("completed") is True
+               for ev in data.get("events") or [] if isinstance(ev, dict))
 
 
 class ConversationState:
@@ -229,7 +246,13 @@ class ConversationState:
         str
             The generated session ID.
         """
-        sid = f"sess_{len(self.sessions) + 1:04d}"
+        # Count sessions already saved for this participant in earlier runs too, so a new
+        # run gets the next number instead of reusing sess_0001.
+        known_ids = {s.session_id for s in self.sessions}
+        known_ids.update(s.get("session_id") for s in self._persisted_sessions_data(participant_id))
+        sid = f"sess_{len(known_ids) + 1:04d}"
+        while sid in known_ids:
+            sid = f"sess_{int(sid[5:]) + 1:04d}"
         session = Session(session_id=sid, participant_id=participant_id, run_id=run_id, metadata=metadata)
         self.sessions.append(session)
         return sid
@@ -247,6 +270,25 @@ class ConversationState:
         """
         sess = self._get_session(session_id)
         sess.events.extend(list(events or []))
+
+    def record_event(self, session_id: str, event: Dict[str, Any]) -> None:
+        """
+        Append one event to a session and save the participant log straight away.
+
+        Used for every event during a session, so the log on disk is complete up to
+        the moment the interaction is stopped.
+
+        Parameters
+        ----------
+        session_id : str
+            Target session ID.
+        event : dict
+            The event, including its timestamp.
+        """
+        sess = self._get_session(session_id)
+        sess.events.append(event)
+        target_participant_id = sess.participant_id if sess.participant_id is not None else self.participant_id
+        self.save_participant_transcript(target_participant_id, announce=False)
 
     def add_dialog_id(self, session_id: str, dialog_id: str) -> None:
         """
@@ -291,14 +333,17 @@ class ConversationState:
 
         Behavior
         --------
-        - Sets session end timestamp
+        - Adds a completed ``session_end`` event if the session has none yet
         - Updates session summary
         - Merges dialog continuity across sessions
         - Updates user model and interests
         - Saves transcript to disk
         """
         sess = self._get_session(session_id)
-        sess.ended_at = datetime.now(timezone.utc).isoformat()
+        # SessionManager logs session_end itself; code that calls end_session() directly gets one here.
+        if not any(isinstance(ev, dict) and ev.get("type") == "session_end" for ev in sess.events):
+            sess.events.append({"timestamp": now_timestamp(), "role": "system", "type": "session_end",
+                                "completed": True, "reason": "completed"})
         user_model_snapshot: Dict[str, Any] = {}
         if isinstance(user_model, dict):
             user_model_snapshot = dict(user_model)
@@ -389,7 +434,8 @@ class ConversationState:
         if ids:
             sess.dialog_ids = ids
 
-    def save_participant_transcript(self, participant_id: Optional[str]) -> None:
+    def save_participant_transcript(self, participant_id: Optional[str], keep_persisted: bool = True,
+                                    announce: bool = True) -> None:
         """
         Save all sessions for a participant to a JSON transcript file.
 
@@ -397,14 +443,26 @@ class ConversationState:
         ----------
         participant_id : str or None
             Target participant identifier.
+        keep_persisted : bool, optional
+            Keep the sessions already in the file from earlier runs (default). In-memory
+            sessions replace persisted ones with the same session ID. `truncate_from_session()`
+            passes False, since it writes exactly the sessions it kept.
+        announce : bool, optional
+            Print where the file was saved (default). Off for the save after every event.
         """
         target_id = self._sanitize_participant_id(participant_id)
         path = Path(self.participants_dir) / f"{target_id}.json"
 
-        sessions = [
+        in_memory = [
             s for s in self.sessions
             if self._sanitize_participant_id(s.participant_id) == target_id
         ]
+        sessions: List[Session] = []
+        if keep_persisted:
+            in_memory_ids = {s.session_id for s in in_memory}
+            sessions.extend(Session(**s) for s in self._persisted_sessions_data(participant_id)
+                            if s.get("session_id") not in in_memory_ids)
+        sessions.extend(in_memory)
 
         payload = {
             "participant_id": participant_id if participant_id is not None else target_id,
@@ -413,11 +471,11 @@ class ConversationState:
                 "total_sessions": len(sessions),
                 "dialog_ids_seen": self._collect_dialog_ids(sessions),
                 "topics_of_interest": self._collect_topics_from_summaries(sessions),
-                "last_updated": datetime.now(timezone.utc).isoformat(),
+                "last_updated": now_timestamp(),
             },
         }
 
-        self._atomic_write_json(path, payload)
+        self._atomic_write_json(path, payload, announce=announce)
 
     @staticmethod
     def _sanitize_participant_id(participant_id: Optional[str]) -> str:
@@ -459,6 +517,18 @@ class ConversationState:
                         seen.add(k)
         return topics
 
+    def _persisted_sessions_data(self, participant_id: Optional[str]) -> List[Dict[str, Any]]:
+        """Session dicts already saved in `participants/<id>.json` for this participant (may be empty)."""
+        path = self.participants_dir / f"{self._sanitize_participant_id(participant_id)}.json"
+        if not path.exists():
+            return []
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+        except Exception:
+            return []
+        return [s for s in data.get("sessions") or [] if isinstance(s, dict)]
+
     def _load_participant_transcript(self) -> Dict[str, Any]:
         """Load this participant's full persisted transcript (all sessions), if any.
 
@@ -466,7 +536,7 @@ class ConversationState:
         (see `restore_participant_state()`) -- it is never repopulated from
         disk on init. `count_completed_sessions()`, `truncate_from_session()`,
         and `find_incomplete_session()` need the full session list (including
-        `ended_at`) regardless of that, so they read the persisted
+        whether each one completed) regardless of that, so they read the persisted
         `participants/<id>.json` transcript directly instead. Returns `{}`
         when there is no participant, or no transcript on disk yet.
         """
@@ -483,7 +553,7 @@ class ConversationState:
             return {}
 
     def count_completed_sessions(self) -> int:
-        """Number of this participant's persisted sessions with `ended_at` set.
+        """Number of this participant's persisted sessions that completed (see `session_completed()`).
 
         Reads the persisted transcript (see `_load_participant_transcript()`)
         rather than the in-memory `sessions` list, so this reflects prior
@@ -491,7 +561,7 @@ class ConversationState:
         """
         data = self._load_participant_transcript()
         sessions_data = data.get("sessions") or []
-        return sum(1 for s in sessions_data if s.get("ended_at") is not None)
+        return sum(1 for s in sessions_data if isinstance(s, dict) and session_completed(s))
 
     def truncate_from_session(self, from_session: int) -> None:
         """Destructively drop persisted sessions from `from_session` (1-based) onward.
@@ -519,7 +589,7 @@ class ConversationState:
         self.completed_dialogs = self._collect_dialog_ids(retained)
         self.topics_of_interest = self._collect_topics_from_summaries(retained)
 
-        self.save_participant_transcript(self.participant_id)
+        self.save_participant_transcript(self.participant_id, keep_persisted=False)
         if self.use_json_file:
             self.save_state_to_json()
 
@@ -541,26 +611,29 @@ class ConversationState:
         instance -- a real crash mid-session means the *next* process's
         in-memory `sessions` list can't know about it otherwise. Returns
         `None` when there is no persisted history, or the last session
-        already completed (`ended_at` is set).
+        already completed (see `session_completed()`).
         """
         data = self._load_participant_transcript()
         sessions_data = data.get("sessions") or []
         if not sessions_data:
             return None
         last = Session(**sessions_data[-1])
-        return last if last.ended_at is None else None
+        return None if session_completed(last) else last
 
     @staticmethod
-    def _atomic_write_json(path: Union[str, Path], data: Dict[str, Any]) -> None:
+    def _atomic_write_json(path: Union[str, Path], data: Dict[str, Any], announce: bool = True) -> None:
         """
         Safely write JSON to disk using an atomic replace.
 
-        Prevents file corruption if the process is interrupted.
+        Prevents file corruption if the process is interrupted. Each write uses its own temporary
+        file, so a save started from the Ctrl+C handler while another save is half-way cannot mix
+        the two into one file.
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        tmp_path = path.with_suffix(path.suffix + ".tmp")
+        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+        tmp_path = Path(tmp_name)
 
         def _serialize(obj):
             if isinstance(obj, Session):
@@ -569,9 +642,16 @@ class ConversationState:
                 return obj.isoformat()
             raise TypeError(f"Type not serializable: {type(obj)}")
 
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False, default=_serialize)
+        try:
+            with open(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False, default=_serialize)
+            os.replace(tmp_path, path)
+        except BaseException:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+            raise
 
-        os.replace(tmp_path, path)
-
-        print(f"[INFO] Saved conversation state to {path}")
+        if announce:
+            print(f"[INFO] Saved conversation state to {path}")

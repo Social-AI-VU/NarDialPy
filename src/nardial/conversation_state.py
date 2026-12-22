@@ -117,6 +117,8 @@ class ConversationState:
             base_dir: Optional[str] = None,
             participant_id: Optional[str] = None,
             use_json_file: bool = False,
+            persist_state: bool = True,
+            use_redis_datastore: bool = True,
     ) -> None:
         """
         Initialize the conversation state manager.
@@ -131,14 +133,21 @@ class ConversationState:
         use_json_file : bool, optional
             If True, persist/load shared continuity JSON in addition to participant transcripts.
             If False (default), continuity is backed by UserModel.
+        persist_state : bool, optional
+            If False, nothing is written to disk or to the Redis datastore: sessions, user model
+            and continuity only exist in memory.
+        use_redis_datastore : bool, optional
+            If False, the user model is kept in memory and SIC's Redis datastore component is not
+            used. SIC's Redis pub/sub connection is not affected.
         """
         self.participant_id = participant_id
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
         self.use_json_file = use_json_file
+        self.persist_state = persist_state
 
         # Optional shared continuity file.
         self.path = self.base_dir / "conversation_state.json"
-        if self.use_json_file:
+        if self.use_json_file and self.persist_state:
             self.path.parent.mkdir(parents=True, exist_ok=True)
 
         self.completed_dialogs: List[str] = []
@@ -148,12 +157,16 @@ class ConversationState:
         # participants folder inside caller's project
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
         self.participants_dir = self.base_dir / "participants"
-        self.participants_dir.mkdir(parents=True, exist_ok=True)
+        if self.persist_state:
+            self.participants_dir.mkdir(parents=True, exist_ok=True)
 
         if self.use_json_file:
             self.load_state_from_json()
 
-        self.user_model = UserModel(participant_id=self.participant_id)
+        # The datastore component stores the user model beyond this session, so persist_state=False
+        # leaves it out. SIC's own Redis connection (pub/sub) is separate and stays in use.
+        self.user_model = UserModel(participant_id=self.participant_id,
+                                    use_redis_datastore=use_redis_datastore and persist_state)
 
         if self.participant_id is not None:
             self.restore_participant_state()
@@ -215,7 +228,7 @@ class ConversationState:
             self.save_state_to_json()  # create file immediately
 
     def save_state_to_json(self) -> None:
-        if not self.use_json_file:
+        if not self.use_json_file or not self.persist_state:
             return
         data = {
             "completed_dialogs": self.completed_dialogs,
@@ -449,7 +462,11 @@ class ConversationState:
             passes False, since it writes exactly the sessions it kept.
         announce : bool, optional
             Print where the file was saved (default). Off for the save after every event.
+
+        Does nothing when ``persist_state`` is False.
         """
+        if not self.persist_state:
+            return
         target_id = self._sanitize_participant_id(participant_id)
         path = Path(self.participants_dir) / f"{target_id}.json"
 

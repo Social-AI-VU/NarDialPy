@@ -33,7 +33,8 @@ class InteractionConfig:
     def __init__(self, language="en", post_speech_delay=None,
                  signal_listening_behavior=True, listen_timeout=10, controls=None,
                  keyword_shortcut=None, listen_settings=None, yesno_keywords=None,
-                 vad_endpointing=None, vad_silence_delay=None):
+                 vad_endpointing=None, vad_silence_delay=None, log_level=sic_logging.INFO,
+                 log_to_file=True):
         """
         :param language: Language of the interaction ("en", "nl"); selects the default yes/no synonyms.
         :param controls: Optional pause/skip controls, e.g.
@@ -50,6 +51,10 @@ class InteractionConfig:
         :param vad_endpointing: Agent-wide switch: stop listening after the user has spoken and then been
             silent for `vad_silence_delay` seconds, as detected by the agent's `vad_provider`. Off by default.
         :param vad_silence_delay: Seconds of silence after speech before listening stops (default 0.5).
+        :param log_level: Lowest level of SIC log messages to show in the terminal, e.g.
+            ``sic_logging.DEBUG`` (default INFO). Applied when the agent is created.
+        :param log_to_file: Write SIC's log, which includes the transcripts of what was heard, to
+            ``./logs`` (default True). Applied when the agent is created.
         """
         self.language = language
         self.post_speech_delay = post_speech_delay
@@ -62,6 +67,8 @@ class InteractionConfig:
         self.yesno_keywords = yesno_keywords
         self.vad_endpointing = vad_endpointing
         self.vad_silence_delay = vad_silence_delay
+        self.log_level = log_level
+        self.log_to_file = log_to_file
         self.animated = True
         self.animation_style = AnimationStyle.EXPLANATORY
         self.always_regenerate = False
@@ -111,8 +118,9 @@ class InteractionOrchestrator:
         # Development Logging
         self.app = SICApplication()
         self.logger = self.app.get_app_logger()
-        self.app.set_log_level(sic_logging.DEBUG)
-        self.app.set_log_file_path("./logs")
+        self.app.set_log_level(int_config.log_level)
+        if int_config.log_to_file:
+            self.app.set_log_file_path("./logs")
 
         self.logger.info("SETTING UP BASIC PROCESSING")
 

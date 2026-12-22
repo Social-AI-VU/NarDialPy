@@ -10,6 +10,7 @@ if "sic_framework" not in sys.modules:
     core_module = ModuleType("sic_framework.core")
     sic_logging_module = ModuleType("sic_framework.core.sic_logging")
     sic_logging_module.DEBUG = 10
+    sic_logging_module.INFO = 20
     sic_app_module = ModuleType("sic_framework.core.sic_application")
 
     class SICApplication:  # pragma: no cover - test stub

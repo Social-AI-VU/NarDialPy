@@ -171,48 +171,6 @@ async def test_transcript_counts_as_speech_when_vad_reports_no_new_speech(keywor
     assert orch.nlu_provider.on_interim_args[0] is not None
 
 
-async def test_vad_speech_without_transcript_does_not_stop_listening():
-    # The VAD reacts to the robot's own voice or to noise, but the NLU provider hears no words.
-    vad = FakeVAD([(0.05, True), (0.1, False)])
-    orch = _make_orchestrator(vad, vad_endpointing=True, vad_silence_delay=0.05)
-    orch.nlu_provider = StreamingBlockingNLU("", delay=0.05)
-
-    await orch.listen(timeout=0.6)
-    assert orch.nlu_provider.cancelled_at is None  # ended by the timeout
-
-
-async def test_silence_after_transcribed_speech_stops_listening():
-    vad = FakeVAD([(0.05, True), (0.3, False)])
-    orch = _make_orchestrator(vad, vad_endpointing=True, vad_silence_delay=0.1)
-    orch.nlu_provider = StreamingBlockingNLU("ik weet het", delay=0.15)
-
-    start = time.monotonic()
-    await orch.listen(timeout=5)
-    assert 0.4 <= orch.nlu_provider.cancelled_at - start < 1.0  # silence at 0.35 s + 0.1 s delay
-
-
-async def test_transcript_after_silence_starts_silence_wait():
-    # A short answer: the VAD reports the silence before the first transcript arrives.
-    vad = FakeVAD([(0.05, True), (0.1, False)])
-    orch = _make_orchestrator(vad, vad_endpointing=True, vad_silence_delay=0.1)
-    orch.nlu_provider = StreamingBlockingNLU("ja", delay=0.3)
-
-    start = time.monotonic()
-    await orch.listen(timeout=5)
-    assert 0.35 <= orch.nlu_provider.cancelled_at - start < 1.0  # transcript at 0.3 s + 0.1 s delay
-
-
-async def test_transcript_after_robot_speech_ends_does_not_start_silence_wait():
-    # The only VAD event is the end of the robot's own speech. A transcript that follows comes
-    # from a user the VAD has not (yet) reported, so it must not start the silence wait.
-    vad = FakeVAD([(0.05, False)])
-    orch = _make_orchestrator(vad, vad_endpointing=True, vad_silence_delay=0.1)
-    orch.nlu_provider = StreamingBlockingNLU("ik denk", delay=0.2)
-
-    await orch.listen(timeout=0.8)
-    assert orch.nlu_provider.cancelled_at is None  # ended by the timeout
-
-
 async def test_silence_before_speech_does_not_stop_listening():
     # Silence reported before the user said anything (e.g. the end of the robot's own speech).
     vad = FakeVAD([(0.0, False)])

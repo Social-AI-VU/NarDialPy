@@ -220,6 +220,18 @@ agent = ConversationAgent(
 
 ---
 
+### Local Whisper
+
+`LocalWhisperNLUProvider` stops listening when it hears a pause. Set `phrase_time_limit` to also stop after a number of seconds of speech, for example in a noisy room (default: no limit):
+
+```python
+from nardial.providers.nlu.whisper import LocalWhisperNLUProvider
+
+nlu = LocalWhisperNLUProvider(mic=device.get_mic(), phrase_time_limit=10)
+```
+
+---
+
 ### Pepper robot
 
 Swap the device adapter and TTS provider — everything else stays the same:

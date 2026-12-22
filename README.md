@@ -432,7 +432,7 @@ Other system events:
 
 | Event | Meaning |
 |---|---|
-| `dialog_start` / `dialog_end` | A dialog starts or ends. `dialog_start` has the `agenda_index` of the agenda item the dialog came from (0 is the first item). `dialog_end` has an `error` field when the dialog failed (the session then continues with the next dialog). |
+| `dialog_start` / `dialog_end` | A dialog starts or ends. `dialog_start` has the `agenda_index` of the agenda item the dialog came from (0 is the first item). For a periodic insert it also has `inserted_by`: `"slot"` or `"agenda:<n>"`. `dialog_end` has an `error` field when the dialog failed (the session then continues with the next dialog). |
 | `control` | The researcher used a [pause or skip control](#pause-and-skip-controls): `action` is `pause`, `resume` or `skip_listen`. A session that starts paused begins with `"action": "pause", "start_paused": true`. |
 | `session_resume` | The session continues after it was stopped (`resume=True`), at agenda item `agenda_index`. When that item is a slot, `slot_dialogs` and `slot_seconds` say how many dialogs it already finished and how long it ran. |
 | `session_end` | Always the last event of a run. `completed` is `true` with `"reason": "completed"` when the agenda finished; otherwise `false`, with `"reason": "stopped"` (Ctrl+C, also when the SIC framework handles it) or `"error: <type>: <message>"` when the program crashed. A session killed outright has no `session_end`. Sessions saved by earlier versions have an `ended_at` field instead. |
@@ -1202,6 +1202,7 @@ Ready-to-run demos are included in the `examples/` directory:
 * Demo 5 — Agenda System (`demo_agenda_system.py`): Uses every agenda-item type (`narrative_slot`, `chitchat_slot`, `functional_slot`, `llm_dialog_ref`, plain dialog ids) so `SessionManager` picks the next dialog dynamically instead of following a fixed list — see the [Agenda System Guide](docs/AGENDA_SYSTEM_GUIDE.md) for a plain-language walkthrough
 * Demo 6 — Custom Dialog Type (`demo_custom_dialog_type.py`): Writes a custom eligibility rule in Python and defines two new dialog types in JSON (see [Custom dialog types](#custom-dialog-types)): a chitchat that comes back every session, and one that only runs for participants who said they have a pet
 * Demo 7 — Keyword Shortcut (`demo_keyword_shortcut.py`): Asks Dutch (or `--english`) yes/no and option questions and prints how fast each answer is accepted; run it with and without `--no-shortcut` to compare (see [Keyword shortcut for short answers](#keyword-shortcut-for-short-answers)); add `--vad` to also try [VAD end-of-speech detection](#end-of-speech-detection-vad), including on an open question
+* Demo 8 — Periodic Insert (`demo_periodic_insert.py`): A one-minute riddle round with a short joke inserted every 20 seconds, using the slot's `"periodic"` option; a commented-out alternative inserts them across the whole agenda with `SessionManager(inserts=[...])` (see "Inserting a dialog periodically" in the [Agenda System Guide](docs/AGENDA_SYSTEM_GUIDE.md))
 
 You can find additional demos in the [SIC Applications repository](https://github.com/Social-AI-VU/sic_applications/tree/main/demos/nardial)
 

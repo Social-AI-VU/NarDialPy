@@ -1,0 +1,306 @@
+[
+  {
+    "id": "riddle_greeting",
+    "type": "functional",
+    "functional_type": "greeting",
+    "moves": [
+      {
+        "type": "say",
+        "text": "Hi! Let's do some riddles. Now and then I'll tell you a joke in between."
+      }
+    ]
+  },
+  {
+    "id": "riddle_1",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 1,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 1: What has keys but can't open locks?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a piano."
+      }
+    ]
+  },
+  {
+    "id": "riddle_2",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 2,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 2: What has hands but can't clap?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a clock."
+      }
+    ]
+  },
+  {
+    "id": "riddle_3",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 3,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 3: What gets wetter the more it dries?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a towel."
+      }
+    ]
+  },
+  {
+    "id": "riddle_4",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 4,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 4: What has a neck but no head?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a bottle."
+      }
+    ]
+  },
+  {
+    "id": "riddle_5",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 5,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 5: What can you catch but not throw?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a cold."
+      }
+    ]
+  },
+  {
+    "id": "riddle_6",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 6,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 6: What has many teeth but can't bite?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a comb."
+      }
+    ]
+  },
+  {
+    "id": "riddle_7",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 7,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 7: What goes up but never comes down?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: your age."
+      }
+    ]
+  },
+  {
+    "id": "riddle_8",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 8,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 8: What has one eye but can't see?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a needle."
+      }
+    ]
+  },
+  {
+    "id": "riddle_9",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 9,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 9: What runs but never walks?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: water."
+      }
+    ]
+  },
+  {
+    "id": "riddle_10",
+    "type": "narrative",
+    "thread": "riddles",
+    "position": 10,
+    "moves": [
+      {
+        "type": "say",
+        "text": "Riddle 10: What has a head and a tail but no body?"
+      },
+      {
+        "type": "ask_open",
+        "text": "What's your answer?"
+      },
+      {
+        "type": "say",
+        "text": "The answer was: a coin."
+      }
+    ]
+  },
+  {
+    "id": "fact_octopus",
+    "type": "chitchat",
+    "topics": [
+      "animals"
+    ],
+    "moves": [
+      {
+        "type": "say",
+        "text": "Fun fact: an octopus has three hearts."
+      }
+    ]
+  },
+  {
+    "id": "fact_honey",
+    "type": "chitchat",
+    "topics": [
+      "food"
+    ],
+    "moves": [
+      {
+        "type": "say",
+        "text": "Fun fact: honey never goes bad. People found honey in old Egyptian tombs that could still be eaten."
+      }
+    ]
+  },
+  {
+    "id": "fact_bananas",
+    "type": "chitchat",
+    "topics": [
+      "food"
+    ],
+    "moves": [
+      {
+        "type": "say",
+        "text": "Fun fact: bananas are berries, but strawberries are not."
+      }
+    ]
+  },
+  {
+    "id": "fact_space",
+    "type": "chitchat",
+    "topics": [
+      "space"
+    ],
+    "moves": [
+      {
+        "type": "say",
+        "text": "Fun fact: a day on Venus is longer than a year on Venus."
+      }
+    ]
+  },
+  {
+    "id": "joke_1",
+    "type": "functional",
+    "functional_type": "joke",
+    "moves": [
+      {
+        "type": "say",
+        "text": "Time for a joke between the riddles!"
+      },
+      {
+        "type": "say",
+        "text": "Why don't skeletons ever fight each other? They don't have the guts."
+      }
+    ]
+  },
+  {
+    "id": "joke_2",
+    "type": "functional",
+    "functional_type": "joke",
+    "moves": [
+      {
+        "type": "say",
+        "text": "Another joke before the next riddle."
+      },
+      {
+        "type": "say",
+        "text": "What do you call a sleeping dinosaur? A dino-snore!"
+      }
+    ]
+  },
+  {
+    "id": "riddle_farewell",
+    "type": "functional",
+    "functional_type": "farewell",
+    "moves": [
+      {
+        "type": "say",
+        "text": "That's the end of the riddles. Thanks for playing!"
+      }
+    ]
+  }
+]

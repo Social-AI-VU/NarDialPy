@@ -48,6 +48,48 @@ By default, a slot resolves exactly once — you get one dialog out of it, then 
 - `count_min` / `duration_min` — a floor: keep going until at least this many runs, or this much time, has happened.
 - `count_max` / `duration_max` — a hard ceiling: never exceed this, even if the floor isn't met yet.
 
+Durations are in seconds, and they are only checked between dialogs: a dialog that is running when the time is up still finishes.
+
+### Inserting a dialog periodically
+
+A `PeriodicInsert` (from `nardial.agenda.periodic`) inserts one of a set of selected minidialogs between the other dialogs at a regular period, for example a short break, a question, or a reminder. The period is either time (`every_seconds`) or a number of dialogs (`every_dialogs`); give exactly one of the two. It can span one repeating slot or the whole agenda.
+
+**Within one slot.** Any slot that repeats (`narrative_slot`, `chitchat_slot`, `functional_slot`) can get a `periodic` option. The period starts with the slot's first dialog, and only that slot's dialogs count. For example, a 5-minute story block with one of two short interludes after every minute:
+
+```json
+{
+  "type": "narrative_slot",
+  "thread": "story",
+  "bounds": {"count_max": null, "duration_min": 300, "duration_max": 300},
+  "periodic": {"dialog_ids": ["interlude_1", "interlude_2"], "every_seconds": 60, "max_inserts": 4}
+}
+```
+
+or an interlude after every 3 story dialogs: `"periodic": {"dialog_id": "interlude_1", "every_dialogs": 3}`. In Python, pass `periodic=PeriodicInsert(["interlude_1", "interlude_2"], every_seconds=60, max_inserts=4)`. A custom slot gets the same behaviour by setting `self.periodic` next to its `self.bounds`.
+
+**Across the whole agenda.** For an agenda that mixes short slots, pass the inserts to the session manager: `SessionManager(..., inserts=[PeriodicInsert("interlude_1", every_seconds=120)])`. The period then keeps running from one agenda item into the next. In a session plan, a template can carry its own `"inserts"` list next to its `"agenda"`; it replaces the session manager's inserts for that session (leave it out to keep them, or give `[]` to have none):
+
+```json
+{
+  "session_index": 1,
+  "agenda": ["greeting", {"type": "chitchat_slot"}, {"type": "narrative_slot", "thread": "story"}, "farewell"],
+  "inserts": [{"dialog_id": "interlude_1", "every_seconds": 120, "start_after": "greeting", "stop_before": "farewell"}]
+}
+```
+
+`start_after` and `stop_before` (dialog ids, agenda scope only) set where the period starts and stops. Without them it runs from the first dialog to the end of the agenda.
+
+Options and rules:
+
+- A running dialog is never interrupted: an insert that is due comes at the next gap between dialogs, so a time-based one can be a little late when a dialog runs long. Inserts missed during one long dialog are not stacked; only one is held.
+- `dialog_ids` take turns (a single `"dialog_id"` works too). Use a functional dialog to insert the same dialog more than once: chitchat and narrative dialogs only run once per participant.
+- `first_after` sets when the first insert comes, in seconds or dialogs (default: one period; `0` = before the first dialog). `max_inserts` caps how many there are.
+- `min_inserts` guarantees a minimum. Time-based inserts missed during a long dialog are then made up at the next gaps instead of dropped, and when the period ends (the slot ends, the agenda reaches `stop_before`, or the agenda ends) with too few, the missing ones run right away, even if that goes past a slot's `duration_max`. Set `min_inserts` and `max_inserts` to the same number to get exactly that many. An insert that doesn't exist or isn't eligible can't be forced; it is skipped with a warning.
+- `align` (time only) is `"schedule"` (default: aim for 60, 120, 180 s, ... from the start) or `"spacing"` (wait a full period after each insert has finished).
+- `exclude_types` (dialogs only) leaves dialogs of these types out of the count, by type name, e.g. `["functional", "chitchat"]` to count only narrative dialogs. By default every dialog counts. Inserts themselves never count, and neither do dialogs reached through `go_to_dialog` (they are part of the dialog that jumped to them).
+- At most one insert runs in each gap, and two inserts never come straight after each other (except ones made up at the end of a period). When a slot's own insert and an agenda-wide one are due at the same gap, the slot's goes first and the other waits for the next gap.
+- A slot stops when its `bounds` say so. Inserts do not count towards `count_min` / `count_max`, but their time does count towards `duration_min` / `duration_max`.
+
 ### Session Plans — a different agenda per session number
 
 Instead of one fixed agenda, a `SessionPlan` lets you author a different agenda for session 1, session 2, and so on — say, a full introduction the first time, then a lighter check-in every time after. Sessions without their own explicit entry fall back to whichever template has the highest session number, so you don't have to author one for every future session — just the ones that differ from your steady state.

@@ -1,20 +1,28 @@
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
+from nardial.agenda.periodic import PeriodicInsert
+
 
 class SessionTemplate:
-    """The agenda to run for one specific session number in a `SessionPlan`."""
+    """The agenda (and optional agenda-wide inserts) to run for one session number in a `SessionPlan`."""
 
-    def __init__(self, session_index: int, agenda: Optional[list] = None):
+    def __init__(self, session_index: int, agenda: Optional[list] = None, inserts: Optional[list] = None):
         self.session_index = session_index
         self.agenda = list(agenda or [])
+        # None = keep the SessionManager's own inserts; a list (even empty) replaces them.
+        self.inserts = list(inserts) if inserts is not None else None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "SessionTemplate":
-        return cls(session_index=data["session_index"], agenda=list(data.get("agenda") or []))
+        return cls(session_index=data["session_index"], agenda=list(data.get("agenda") or []),
+                   inserts=data.get("inserts"))
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"session_index": self.session_index, "agenda": list(self.agenda)}
+        data = {"session_index": self.session_index, "agenda": list(self.agenda)}
+        if self.inserts is not None:
+            data["inserts"] = list(self.inserts)
+        return data
 
     def validate(self) -> List[str]:
         errs: List[str] = []
@@ -24,6 +32,12 @@ class SessionTemplate:
             errs.append("session_index must be >= 1")
         if not isinstance(self.agenda, list):
             errs.append("agenda must be a list")
+        if self.inserts is not None:
+            for i, insert in enumerate(self.inserts):
+                try:
+                    PeriodicInsert.coerce(insert)
+                except (TypeError, ValueError, AttributeError) as e:
+                    errs.append(f"inserts[{i}]: {e}")
         return errs
 
 

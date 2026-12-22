@@ -8,7 +8,10 @@ import numpy as np
 import asyncio
 
 from nardial.agenda.items import AgendaContext, DialogRef, coerce_agenda_item
-from nardial.agenda.resolver import SlotProgress, iter_agenda, resolve_agenda  # noqa: F401 (resolve_agenda re-exported)
+from nardial.agenda.periodic import InsertProgress, PeriodicInsert
+from nardial.agenda.resolver import (  # noqa: F401 (resolve_agenda re-exported)
+    INSERTED_BY_SLOT, SlotProgress, inserted_by_agenda, iter_agenda_steps, resolve_agenda,
+)
 from nardial.agenda.session_plan import load_session_plan
 from nardial.controls import SessionControl
 from nardial.conversation_agent import ConversationAgent
@@ -29,7 +32,7 @@ class SessionManager:
 
     def __init__(self, session_agenda: list, agent: ConversationAgent, dialog_json_path: str, participant_id=None,
                  session_plan_path=None, session_index=None, reset_history_from_session=None, resume: bool = False,
-                 dialog_types_path=None):
+                 dialog_types_path=None, inserts=None):
         """
         Initialize a session manager.
 
@@ -56,8 +59,13 @@ class SessionManager:
         :param dialog_types_path: Optional path to a JSON file or directory of custom
             dialog type definitions (`define_type` docs). Loaded before the dialogs in
             `dialog_json_path`, which may then use these types.
+        :param inserts: Optional list of agenda-wide periodic inserts
+            (`PeriodicInsert` instances or their dict form), e.g. one of a set
+            of selected dialogs every 2 minutes across all agenda items. A session plan template
+            with its own `inserts` overrides this list.
         """
         self.session_agenda = session_agenda
+        self.inserts = [PeriodicInsert.coerce(insert) for insert in (inserts or [])]
         self.dialog_types_path = dialog_types_path
         if dialog_types_path:
             self.load_dialog_types_from_json(dialog_types_path)
@@ -110,9 +118,11 @@ class SessionManager:
             self.session_id = self.start_session()
 
         if self.session_plan_path:
-            plan_agenda = self._resolve_session_plan_agenda()
-            if plan_agenda is not None:
-                self.session_agenda = plan_agenda
+            template = self._resolve_session_plan_template()
+            if template is not None:
+                self.session_agenda = template.agenda
+                if template.inserts is not None:
+                    self.inserts = [PeriodicInsert.coerce(insert) for insert in template.inserts]
 
         self._bus = None
 
@@ -188,7 +198,12 @@ class SessionManager:
         return self.session_index if self.session_index is not None else self._current_session_number()
 
     def _resolve_session_plan_agenda(self):
-        """Resolve this session's agenda from `session_plan_path`, if set.
+        """This session's agenda from `session_plan_path`, or `None` (see `_resolve_session_plan_template`)."""
+        template = self._resolve_session_plan_template()
+        return template.agenda if template is not None else None
+
+    def _resolve_session_plan_template(self):
+        """Pick this session's `SessionTemplate` from `session_plan_path`, if set.
 
         Returns `None` (leaving `session_agenda` as given) when no plan path
         was set, the plan fails to load, or it defines no templates at all.
@@ -208,7 +223,7 @@ class SessionManager:
 
         print(f"[INFO] Session plan {plan.plan_id!r}: using template for "
               f"session_index={template.session_index} (session_number={session_number})")
-        return template.agenda
+        return template
 
     def _build_agenda_context(self) -> AgendaContext:
         """Assemble the AgendaContext resolve_agenda() resolves this session's agenda against.
@@ -363,32 +378,45 @@ class SessionManager:
             print(f"[INFO] Resuming at agenda item {start_index}"
                   + (f" ({progress[start_index].count} dialog(s), {progress[start_index].elapsed:.0f}s already done)"
                      if start_index in progress else ""))
-        for agenda_index, dialog in iter_agenda(agenda, context, start_index=start_index, progress=progress):
+        # Without a position to continue from, the agenda starts over and so do its inserts.
+        insert_progress = self._agenda_insert_progress() if start_index in progress else {}
+        for step in iter_agenda_steps(agenda, context, inserts=self.inserts, start_index=start_index,
+                                      progress=progress, insert_progress=insert_progress,
+                                      after_insert=bool(progress) and self._stopped_after_insert()):
+            agenda_index, dialog = step.agenda_index, step.dialog
             if control is not None:
                 await control.wait_until_running()
 
             # Final safety-net gate: resolve_agenda() already checks eligibility
             # for slot-based agenda items, but a plain dialog id (DialogRef)
             # resolves regardless of eligibility, so this still guards every
-            # existing list[str] agenda. The explicit session_completed_ids
+            # existing list[str] agenda. The explicit _resume_completed_ids
             # check additionally catches a resumed session's already-run
             # dialogs even when the dialog type's own DEFAULT_ELIGIBILITY has
-            # no ExcludeIfSeenRule at all (e.g. FunctionalDialog) -- outside
-            # of a resume, session_completed_ids only ever contains dialogs
-            # this same loop already ran, so this is a no-op for a normal
-            # session.
-            if not is_dialog_eligible(dialog, context) or dialog.dialog_id in context.session_completed_ids:
+            # no ExcludeIfSeenRule at all (e.g. FunctionalDialog). It must not
+            # check context.session_completed_ids: this loop appends to that
+            # list via mark_completed(), so doing so would stop any dialog
+            # (e.g. a functional dialog inserted periodically) from running twice in one
+            # session. Outside of a resume, _resume_completed_ids is empty.
+            # Periodic inserts skip this gate: their eligibility (with the
+            # insert's own policy, if any) was just checked, and one that ran
+            # before the stop may run again.
+            if step.inserted_by is None and (not is_dialog_eligible(dialog, context)
+                                             or dialog.dialog_id in self._resume_completed_ids):
                 print(f"[DEBUG] Skipped {dialog.dialog_id} (cannot run now)")
                 continue
 
             self.conversation_state.add_dialog_id(self.session_id, dialog.dialog_id)
 
-            session_history.append({
+            dialog_start = {
                 "role": "system",
                 "type": "dialog_start",
                 "dialog_id": dialog.dialog_id,
                 "agenda_index": agenda_index,
-            })
+            }
+            if step.inserted_by is not None:
+                dialog_start["inserted_by"] = step.inserted_by
+            session_history.append(dialog_start)
 
             dialog.set_event_bus(self._bus)
 
@@ -438,7 +466,11 @@ class SessionManager:
             if 0 <= index < len(agenda):
                 count = self._finished_per_agenda_item(self._resume_events).get(index, 0)
                 elapsed = self._seconds_in_agenda_item(self._resume_events, index)
-                return index, {index: SlotProgress(count=count, elapsed=elapsed)}
+                item = coerce_agenda_item(agenda[index])
+                periodic = getattr(item, "periodic", None)
+                insert = (self._insert_progress(periodic, INSERTED_BY_SLOT, agenda_index=index)
+                          if periodic is not None else None)
+                return index, {index: SlotProgress(count=count, elapsed=elapsed, insert=insert)}
             print(f"[WARN] Logged agenda item {index} is not on this agenda; resuming from the start.")
             return 0, {}
 
@@ -451,6 +483,90 @@ class SessionManager:
             if isinstance(item, DialogRef) and item.id in self._resume_completed_ids:
                 last_fixed = index
         return (last_fixed + 1, {}) if last_fixed is not None else (0, {})
+
+    def _agenda_insert_progress(self) -> dict:
+        """How far each agenda-wide insert got in the stopped session, by position in `self.inserts`.
+
+        Inserts whose period had not started yet are left out.
+        """
+        progress = {position: self._insert_progress(config, inserted_by_agenda(position))
+                    for position, config in enumerate(self.inserts)}
+        return {position: p for position, p in progress.items() if p is not None}
+
+    def _stopped_after_insert(self) -> bool:
+        """Whether the last dialog that finished in the stopped session was a periodic insert."""
+        current, after_insert = None, False
+        for event in self._resume_events:
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "dialog_start":
+                current = event
+            elif event.get("type") == "dialog_end" and current is not None:
+                after_insert = current.get("inserted_by") is not None
+                current = None
+        return after_insert
+
+    def _insert_progress(self, config, name, agenda_index=None):
+        """Replay the stopped session's events to find how far one periodic insert got.
+
+        ``name`` is the ``inserted_by`` of its dialogs. With ``agenda_index`` it is that slot's own
+        insert, which starts with the slot and counts only its dialogs; without it, an agenda-wide
+        one. Returns ``None`` if its period had not started.
+        """
+        in_slot = agenda_index is not None
+        progress = None
+        clock = 0.0     # seconds the session was running, leaving out the time it was stopped
+        started = 0.0   # the clock when the period started
+        last_seen = None
+        current = None
+        current_start = 0.0
+        for event in self._resume_events:
+            if not isinstance(event, dict):
+                continue
+            when = self._event_time(event)
+            if when is not None:
+                if last_seen is not None and event.get("type") != "session_resume":
+                    clock += max((when - last_seen).total_seconds(), 0.0)
+                last_seen = when
+
+            if event.get("type") == "dialog_start":
+                current, current_start = event, clock
+                inserted_by = event.get("inserted_by")
+                if progress is None:
+                    starts_now = (event.get("agenda_index") == agenda_index and inserted_by in (None, name)
+                                  if in_slot else config.start_after is None)
+                    if starts_now:
+                        progress, started = InsertProgress(), clock
+                if (not in_slot and progress is not None and inserted_by is None
+                        and event.get("dialog_id") == config.stop_before):
+                    progress.stopped = True
+            elif event.get("type") == "dialog_end" and current is not None \
+                    and current.get("dialog_id") == event.get("dialog_id"):
+                inserted_by = current.get("inserted_by")
+                if inserted_by == name and progress is not None \
+                        and (not in_slot or current.get("agenda_index") == agenda_index):
+                    progress.inserted += 1
+                    progress.dialogs = 0
+                    progress.last_insert_start = current_start - started
+                    progress.last_insert_end = clock - started
+                elif inserted_by is None and progress is not None:
+                    if ((not in_slot or current.get("agenda_index") == agenda_index)
+                            and config.counts(self.registry.get_by_id(event.get("dialog_id")))):
+                        progress.dialogs += 1
+                elif inserted_by is None and not in_slot and event.get("dialog_id") == config.start_after:
+                    progress, started = InsertProgress(), clock
+                current = None
+        if progress is not None:
+            progress.elapsed = clock - started
+        return progress
+
+    @staticmethod
+    def _event_time(event):
+        """When ``event`` was logged, or ``None`` without a readable timestamp."""
+        try:
+            return datetime.strptime(event.get("timestamp"), TIMESTAMP_FORMAT)
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def _interrupted_dialog_ids(events) -> set:
@@ -467,7 +583,7 @@ class SessionManager:
 
     @staticmethod
     def _finished_per_agenda_item(events) -> dict:
-        """How many dialogs finished (``dialog_end`` logged) per ``agenda_index``."""
+        """How many dialogs finished (``dialog_end`` logged) per ``agenda_index``, without periodic inserts."""
         finished = {}
         current = None
         for event in events:
@@ -478,7 +594,7 @@ class SessionManager:
             elif event.get("type") == "dialog_end" and current is not None \
                     and current.get("dialog_id") == event.get("dialog_id"):
                 index = current.get("agenda_index")
-                if isinstance(index, int):
+                if isinstance(index, int) and current.get("inserted_by") is None:
                     finished[index] = finished.get(index, 0) + 1
                 current = None
         return finished
@@ -490,19 +606,13 @@ class SessionManager:
         Time in an item runs from its first ``dialog_start`` until a dialog from another item
         starts or the run stops (``session_end``); a run with neither counts up to its last event.
         """
-        def parse(event):
-            try:
-                return datetime.strptime(event.get("timestamp"), TIMESTAMP_FORMAT)
-            except (TypeError, ValueError):
-                return None
-
         total = 0.0
         entered = None
         last_seen = None
         for event in events:
             if not isinstance(event, dict):
                 continue
-            when = parse(event)
+            when = SessionManager._event_time(event)
             if when is None:
                 continue
             is_start = event.get("type") == "dialog_start" and isinstance(event.get("agenda_index"), int)

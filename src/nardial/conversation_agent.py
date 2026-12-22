@@ -306,7 +306,10 @@ class ConversationAgent:
                 "Return ONLY a JSON array of unique keywords (strings), no explanations.\n"
                 f"INPUT: {json.dumps(raw_topics, ensure_ascii=False)}\nOUTPUT:"
             )
-            data = await self.orchestrator.request_from_llm(system_prompt=prompt)
+            # Sent as the user prompt: OpenAIGPTProvider does not call the LLM without a user message.
+            text = await self.orchestrator.request_from_llm(user_prompt=prompt)
+            # Some models put the list in a ```json code block.
+            data = json.loads(re.sub(r"^```(?:json)?|```$", "", text.strip()))
             if not isinstance(data, list):
                 raise ValueError("GPT did not return a JSON list")
             out, seen = [], set()

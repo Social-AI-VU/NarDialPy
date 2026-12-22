@@ -647,6 +647,7 @@ A fully LLM-driven dialog where the robot and user engage in a free-form multi-t
 | `prompt` | string | ✅ | System prompt guiding the LLM's behavior |
 | `max_turns` | integer | | Maximum back-and-forth turns (default: 5) |
 | `speak_first` | boolean | | If `true` (default), the robot speaks first; if `false`, it listens first |
+| `opening_instruction` | string | | Only with `speak_first: true`: the first user message sent to the LLM, telling it how to open (e.g. `"Open the scene: say who you are and ask a question."`). Can contain `%variable%` placeholders. It is not spoken or logged. Default: a short neutral instruction to start the conversation |
 | `duration` | number | | Time limit in seconds for the whole exchange |
 | `quit_phrases` | array of strings | | User utterances that end the exchange early |
 | `quit_signal` | string | | Token the LLM can embed to signal it wants to end (default: `"<<QUIT>>"`) |

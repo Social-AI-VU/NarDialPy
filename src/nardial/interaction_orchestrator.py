@@ -286,8 +286,9 @@ class InteractionOrchestrator:
         await self._finish_previous_listen()
         if self.interaction_conf.signal_listening_behavior:
             self.device.signal_listening(start=True)
-        stop_vad, vad_on_interim = self._start_vad_endpointing(settings)
-        if not getattr(self.nlu_provider, "supports_interim_results", False):
+        has_transcripts = getattr(self.nlu_provider, "supports_interim_results", False)
+        stop_vad, vad_on_interim = self._start_vad_endpointing(settings, require_transcript=has_transcripts)
+        if not has_transcripts:
             vad_on_interim = None
         try:
             if keywords:
@@ -379,15 +380,20 @@ class InteractionOrchestrator:
         self._previous_listen = listening
         return matched.result()
 
-    def _start_vad_endpointing(self, settings):
+    def _start_vad_endpointing(self, settings, require_transcript=False):
         """Stop listening once the user has spoken and then been silent for ``settings.vad_silence_delay``.
 
         Returns ``(stop, on_interim)``: a function that ends the watch, and a callback for the NLU
         provider's interim transcripts; both are None when ``vad_endpointing`` is off or there is no
-        ``vad_provider``. The user counts as having spoken once the VAD reports speech during this
-        listen or a non-empty transcript arrives. The transcript matters when the user answers
-        right after the robot: the VAD then still reports the robot's speech and never reports a
-        new start of speech. Silence before the user has spoken never stops listening.
+        ``vad_provider``. Silence before the user has spoken never stops listening.
+
+        With ``require_transcript`` (an NLU provider with interim transcripts), the user counts as
+        having spoken only once a non-empty transcript arrives. The VAD alone also reacts to the
+        robot's own voice and to noise, which would end the listen before the user said anything.
+        If the VAD reported speech and then silence during this listen before the first transcript
+        arrived (a short answer), the silence wait starts when the transcript arrives. Without ``require_transcript``, a VAD report of speech counts
+        too. The transcript also matters when the user answers right after the robot: the VAD then
+        still reports the robot's speech and never reports a new start of speech.
         """
         vad = getattr(self, "vad_provider", None)
         if vad is None or settings is None or not settings.vad_endpointing:
@@ -395,6 +401,8 @@ class InteractionOrchestrator:
         loop = asyncio.get_running_loop()
         active = True
         heard_speech = False
+        vad_speaking = None  # last state the VAD reported during this listen
+        vad_heard_speech = False  # the VAD reported speech during this listen
         silence = None
 
         def stop_listening():
@@ -402,14 +410,17 @@ class InteractionOrchestrator:
             self.nlu_provider.cancel()
 
         def on_change_in_loop(is_speaking):
-            nonlocal heard_speech, silence
+            nonlocal heard_speech, vad_speaking, vad_heard_speech, silence
             if not active:
                 return  # queued before the listen ended
+            vad_speaking = is_speaking
+            vad_heard_speech = vad_heard_speech or is_speaking
             if silence is not None:
                 silence.cancel()
                 silence = None
             if is_speaking:
-                heard_speech = True
+                if not require_transcript:
+                    heard_speech = True
             elif heard_speech:
                 silence = loop.call_later(settings.vad_silence_delay, stop_listening)
 
@@ -421,9 +432,13 @@ class InteractionOrchestrator:
                 pass
 
         def on_transcript_in_loop(transcript):
-            nonlocal heard_speech
-            if active and transcript.strip():
-                heard_speech = True
+            nonlocal heard_speech, silence
+            if not active or not transcript.strip() or heard_speech:
+                return
+            heard_speech = True
+            if vad_heard_speech and vad_speaking is False and silence is None:
+                # The VAD reported a short answer and the silence after it before its transcript arrived.
+                silence = loop.call_later(settings.vad_silence_delay, stop_listening)
 
         def on_interim(transcript, is_final):
             # Called from the NLU provider's thread.

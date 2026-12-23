@@ -1217,5 +1217,7 @@ For an architecture-level explanation of how JSON dialogs become running convers
 Run tests from the repository root:
 
 ```bash
-python -m pytest -q
+python -m pytest -q                         # without the slow tests
+python -m pytest -q -m slow                 # only the slow tests (stopping and resuming with periodic inserts)
+python -m pytest -q -m "slow or not slow"   # everything
 ```

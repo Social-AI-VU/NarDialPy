@@ -38,7 +38,7 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Run tests
-        run: python -m pytest -q
+        run: python -m pytest -q -m "slow or not slow"
 
   build:
     needs: [enforce-version-tag, test]

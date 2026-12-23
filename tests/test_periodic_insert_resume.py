@@ -11,6 +11,8 @@ from nardial.agenda.periodic import PeriodicInsert
 from nardial.session_log import TIMESTAMP_FORMAT
 from nardial.session_manager import SessionManager
 
+pytestmark = pytest.mark.slow  # runs hundreds of complete sessions
+
 
 def doc(dialog_id, type_, **fields):
     return {"id": dialog_id, "type": type_, "moves": [{"type": "say", "text": dialog_id}], **fields}

@@ -52,7 +52,8 @@ class InteractionConfig:
             silent for `vad_silence_delay` seconds, as detected by the agent's `vad_provider`. Off by default.
         :param vad_silence_delay: Seconds of silence after speech before listening stops (default 0.5).
         :param log_level: Lowest level of SIC log messages to show in the terminal, e.g.
-            ``sic_logging.DEBUG`` (default INFO). Applied when the agent is created.
+            ``sic_logging.DEBUG`` (default INFO). Applied when the agent is created; before that,
+            importing ``nardial.providers`` has set the level to INFO.
         :param log_to_file: Write SIC's log, which includes the transcripts of what was heard, to
             ``./logs`` (default True). Applied when the agent is created.
         """

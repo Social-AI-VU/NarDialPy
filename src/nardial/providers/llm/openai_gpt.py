@@ -22,4 +22,9 @@ class OpenAIGPTProvider:
             context_messages=context,
             system_message=system_prompt or None,
         ))
+        # Older SIC versions have no error field
+        error = getattr(resp, "error", None)
+        if error:
+            # An empty text would count as an answer: the robot says nothing and starts to listen
+            raise RuntimeError("The LLM gave no answer. {}".format(error))
         return (resp.response or "").strip()

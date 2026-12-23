@@ -45,6 +45,7 @@ class LocalWhisperNLUProvider:
     def __init__(self, conf: LocalWhisperConf = None, mic: Any = None,
                  stop_grace_seconds: float = 30.0, phrase_time_limit: float | None = None):
         self._whisper = LocalWhisper(ip="localhost", conf=conf or LocalWhisperConf(), input_source=mic)
+        self._mic_name = getattr(mic, "component_name", "")
         self.stop_grace_seconds = stop_grace_seconds
         self.phrase_time_limit = phrase_time_limit
 
@@ -67,8 +68,12 @@ class LocalWhisperNLUProvider:
         # listen loop ("end of stream"), so what was heard so far is still transcribed. Sent twice:
         # once to end "waiting for speech", once to end the phrase. Leftovers are cleared by the
         # service at the start of the next listen.
+        # Other services, such as the VAD, listen to the same microphone channel. The chunk carries the
+        # microphone's name, or they would take it for a second audio source and wait to align the two.
         for _ in range(2):
             try:
-                self._whisper.send_message(AudioMessage(b"", sample_rate=16000))
+                message = AudioMessage(b"", sample_rate=16000)
+                message._previous_component_name = self._mic_name
+                self._whisper.send_message(message)
             except Exception as e:
                 print("LocalWhisper stop listening failed:", e)

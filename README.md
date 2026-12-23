@@ -385,6 +385,8 @@ See [Developer Flow](docs/DEVELOPER_README.md) for more on session/state handlin
 
 Everything that happens in a session is logged in `participants/<participant_id>.json`. The file is saved after every event, so if you stop the interaction at any point (Ctrl+C, a crash, closing the terminal) it still holds everything up to that moment. After Ctrl+C or a crash the last event is `session_end` with the reason; if the program is killed outright (closing the window, or PyCharm's stop button on Windows) there is no `session_end` at all. To stop a session cleanly from PyCharm, run it in PyCharm's Terminal (`python main.py`) and press Ctrl+C. After Ctrl+C the program ends within `SessionManager.STOP_GRACE_SECONDS` (5 s) even if the shutdown hangs, and pressing Ctrl+C again ends it at once. A session that did not complete is what `resume=True` looks for. Each new session is added to the same file, after the sessions of earlier runs.
 
+If another program keeps the file open so that it cannot be saved (on Windows), the log is saved next to it as `<participant_id> (1).json`, or the next free number. NarDialPy reads that file as well, and merges it into the participant file as soon as that can be saved again.
+
 Each session holds its moves as `events`, each with a `timestamp` in local time:
 
 ```json
@@ -1216,5 +1218,7 @@ For an architecture-level explanation of how JSON dialogs become running convers
 Run tests from the repository root:
 
 ```bash
-python -m pytest -q
+python -m pytest -q                         # without the slow tests
+python -m pytest -q -m slow                 # only the slow tests (stopping and resuming with periodic inserts)
+python -m pytest -q -m "slow or not slow"   # everything
 ```

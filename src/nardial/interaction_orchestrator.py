@@ -456,13 +456,16 @@ class InteractionOrchestrator:
             previous.exception()  # the result is discarded; retrieve any error so asyncio does not warn
 
     async def request_from_llm(self, user_prompt=None, context_messages=None, system_prompt=None,
-                         json_response=False, rag_enabled: bool = False, index_name: str | None = None):
+                         json_response=False, rag_enabled: bool = False, index_name: str | None = None,
+                         rag_query: str | None = None):
         if self.llm_provider is None:
             self.logger.warning("No LLM provider configured")
             return None
 
-        if rag_enabled and self.vector_store is not None and user_prompt is not None and str(user_prompt).strip():
-            snippets = self.vector_store.query(str(user_prompt).strip(), index_name=index_name)
+        if rag_query is None:
+            rag_query = user_prompt
+        if rag_enabled and self.vector_store is not None and rag_query is not None and str(rag_query).strip():
+            snippets = self.vector_store.query(str(rag_query).strip(), index_name=index_name)
             if snippets:
                 rag_prefix = (
                     "Use the following retrieved knowledge as supporting context. "

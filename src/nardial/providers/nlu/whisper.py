@@ -41,8 +41,8 @@ class LocalWhisperNLUProvider:
     def __init__(self, conf: LocalWhisperConf = None, mic: Any = None,
                  stop_grace_seconds: float = 30.0):
         self._whisper = LocalWhisper(ip="localhost", conf=conf or LocalWhisperConf(), input_source=mic)
-        self.stop_grace_seconds = stop_grace_seconds
         self._mic_name = getattr(mic, "component_name", "")
+        self.stop_grace_seconds = stop_grace_seconds
 
     def listen(self, context: str | None = None, timeout: float = 10.0) -> NLUResult:
         try:

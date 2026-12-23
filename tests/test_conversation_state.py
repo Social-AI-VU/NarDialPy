@@ -1,4 +1,5 @@
 import json
+import os
 from unittest.mock import Mock
 
 from nardial.conversation_state import ConversationState, session_completed
@@ -163,3 +164,35 @@ def test_find_incomplete_session_returns_the_unended_session(tmp_path):
     assert incomplete.session_id == sid4
     assert incomplete.dialog_ids == ["d5"]
     assert not session_completed(incomplete)
+
+
+def test_locked_participant_file_does_not_lose_sessions(tmp_path, monkeypatch, capsys):
+    def new_session(text):
+        state = ConversationState(base_dir=str(tmp_path), participant_id="alice")
+        session_id = state.start_session(participant_id="alice")
+        state.record_event(session_id, {"type": "say", "text": text})
+        return state, session_id
+
+    def saved(name):
+        data = json.loads((tmp_path / "participants" / name).read_text(encoding="utf-8"))
+        return {s["session_id"]: [e["text"] for e in s["events"]] for s in data["sessions"]}
+
+    new_session("one")
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if os.path.basename(dst) == "alice.json":
+            raise PermissionError("in use by another program")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    state, session_id = new_session("two")
+    state.record_event(session_id, {"type": "say", "text": "more"})
+    assert saved("alice.json") == {"sess_0001": ["one"]}
+    assert saved("alice (1).json") == {"sess_0001": ["one"], "sess_0002": ["two", "more"]}
+
+    # A later run continues the numbering, and merges the file once the participant file is free.
+    monkeypatch.setattr(os, "replace", real_replace)
+    new_session("three")
+    assert saved("alice.json") == {"sess_0001": ["one"], "sess_0002": ["two", "more"], "sess_0003": ["three"]}
+    assert not (tmp_path / "participants" / "alice (1).json").exists()

@@ -31,6 +31,11 @@ class DialogType(Enum):
 
 
 MAX_LLM_TURNS = 5
+# First user message when the LLM speaks first and the dialog has no opening_instruction. Not every
+# provider/model answers a system prompt without a user message.
+DEFAULT_OPENING_INSTRUCTION = "Start the conversation now, as described in your instructions."
+# Sent instead of an empty user message when nothing was heard.
+NO_ANSWER_MESSAGE = "(The user did not say anything.)"
 
 
 class MiniDialog:
@@ -608,7 +613,8 @@ class MiniDialog:
                           quit_phrases: Optional[List[str]] = None, quit_signal: Optional[str] = None,
                           speak_first: bool = True, duration: Optional[float] = None,
                           rag_enabled: bool = False, index_name: Optional[str] = None, voice_settings=None,
-                          listen_settings: Optional[dict] = None):
+                          listen_settings: Optional[dict] = None, opening_instruction: Optional[str] = None):
+        # Everything the LLM gets to see besides the system prompt, ending with the latest user message.
         dialog_history = []
         user_input = ""
         start_time = monotonic()
@@ -630,17 +636,22 @@ class MiniDialog:
                                                      listen_settings=listen_settings)
             user_input = result.transcript or ""
             self._record_answer(MOVE_ANSWER_LLM, user_input, nlu_result=result, attempts=[nlu_attempt(result)])
+            dialog_history.append(Message(role="user", content=user_input.strip() or NO_ANSWER_MESSAGE))
+        else:
+            opening = self._replace_variables(opening_instruction or "").strip()
+            dialog_history.append(Message(role="user", content=opening or DEFAULT_OPENING_INSTRUCTION))
 
         for _ in range(max_turns or MAX_LLM_TURNS):
             timeout = remaining_time()
             if timeout is not None and timeout <= 0:
                 return
             llm_text = await agent.ask_llm(
-                user_prompt=user_input,
+                user_prompt=None,  # already the last message in dialog_history
                 context_messages=dialog_history,
                 system_prompt=prompt,
                 rag_enabled=rag_enabled,
                 index_name=index_name,
+                rag_query=user_input,
             )
             if llm_text is None:
                 continue
@@ -667,7 +678,7 @@ class MiniDialog:
             # Record the answer and keep the exchange as LLM context
             dialog_history.append(Message(role="assistant", content=llm_text))
             self._record_answer(MOVE_ANSWER_LLM, user_input, nlu_result=result, attempts=[nlu_attempt(result)])
-            dialog_history.append(Message(role="user", content=user_input))
+            dialog_history.append(Message(role="user", content=user_input.strip() or NO_ANSWER_MESSAGE))
 
             # Optionally store a variable from user's answer
             if set_variable and user_input:
@@ -1100,11 +1111,13 @@ class LLMDialog(MiniDialog):
     def __init__(self, dialog_id, moves, prompt, max_turns=None, dependencies=None,
                  variable_dependencies=None, quit_phrases: Optional[List[str]] = None, quit_signal: Optional[str] = None,
                  speak_first: bool = True, duration: Optional[float] = None,
-                 rag_enabled: bool = False, index_name: Optional[str] = None, characters=None, prerequisites=None):
+                 rag_enabled: bool = False, index_name: Optional[str] = None, characters=None, prerequisites=None,
+                 opening_instruction: Optional[str] = None):
         super().__init__(dialog_id, moves, dependencies, variable_dependencies, characters=characters, prerequisites=prerequisites)
         self.prompt = prompt
         self.max_turns = max_turns or MAX_LLM_TURNS
         self.speak_first = speak_first
+        self.opening_instruction = opening_instruction
         self.duration = duration
         self.rag_enabled = rag_enabled
         self.index_name = index_name
@@ -1121,6 +1134,8 @@ class LLMDialog(MiniDialog):
             errs.append("max_turns must be integer for llm_based dialogs")
         if "speak_first" in doc and not isinstance(doc.get("speak_first"), bool):
             errs.append("speak_first must be boolean for llm_based dialogs")
+        if doc.get("opening_instruction") is not None and not isinstance(doc.get("opening_instruction"), str):
+            errs.append("opening_instruction must be string for llm_based dialogs")
         if "duration" in doc and not isinstance(doc.get("duration"), (int, float)):
             errs.append("duration must be numeric seconds for llm_based dialogs")
         if "rag_enabled" in doc and not isinstance(doc.get("rag_enabled"), bool):
@@ -1141,6 +1156,7 @@ class LLMDialog(MiniDialog):
             quit_phrases=doc.get("quit_phrases"),
             quit_signal=doc.get("quit_signal"),
             speak_first=doc.get("speak_first", True),
+            opening_instruction=doc.get("opening_instruction"),
             duration=doc.get("duration"),
             rag_enabled=doc.get("rag_enabled", False),
             index_name=doc.get("index_name"),
@@ -1155,6 +1171,7 @@ class LLMDialog(MiniDialog):
             "quit_phrases": list(getattr(self, "quit_phrases", []) or []),
             "quit_signal": getattr(self, "quit_signal", None),
             "speak_first": getattr(self, "speak_first", True),
+            "opening_instruction": getattr(self, "opening_instruction", None),
             "duration": getattr(self, "duration", None),
             "rag_enabled": getattr(self, "rag_enabled", False),
             "index_name": getattr(self, "index_name", None),
@@ -1172,6 +1189,7 @@ class LLMDialog(MiniDialog):
             quit_phrases=self.quit_phrases,
             quit_signal=self.quit_signal,
             speak_first=self.speak_first,
+            opening_instruction=self.opening_instruction,
             duration=self.duration,
             rag_enabled=self.rag_enabled,
             index_name=self.index_name,

@@ -31,6 +31,8 @@ class DialogType(Enum):
 
 
 MAX_LLM_TURNS = 5
+# An LLM exchange ends after this many failed requests in a row, so that the robot is not silent for minutes
+MAX_LLM_FAILURES = 2
 # First user message when the LLM speaks first and the dialog has no opening_instruction. Not every
 # provider/model answers a system prompt without a user message.
 DEFAULT_OPENING_INSTRUCTION = "Start the conversation now, as described in your instructions."
@@ -641,6 +643,7 @@ class MiniDialog:
             opening = self._replace_variables(opening_instruction or "").strip()
             dialog_history.append(Message(role="user", content=opening or DEFAULT_OPENING_INSTRUCTION))
 
+        failures = 0
         for _ in range(max_turns or MAX_LLM_TURNS):
             timeout = remaining_time()
             if timeout is not None and timeout <= 0:
@@ -654,7 +657,12 @@ class MiniDialog:
                 rag_query=user_input,
             )
             if llm_text is None:
+                failures += 1
+                if failures >= MAX_LLM_FAILURES:
+                    agent.orchestrator.logger.error("The LLM keeps failing. Continuing after this LLM dialog.")
+                    return
                 continue
+            failures = 0
 
             # If the LLM embeds a quit signal, speak any remaining content and stop
             if quit_signal and quit_signal in llm_text:

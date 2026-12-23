@@ -223,7 +223,7 @@ It exposes task-level methods:
 - `ask_yesno(question, max_attempts=1, **kwargs)`
 - `ask_open(question, max_attempts=2, **kwargs)`
 - `ask_options(question, options, max_attempts=2, **kwargs)`
-- `ask_llm(user_prompt, context_messages, system_prompt, rag_enabled=False, index_name=None)`
+- `ask_llm(user_prompt, context_messages, system_prompt, rag_enabled=False, index_name=None, rag_query=None)`
 - `play_audio()`, `play_motion_sequence()`, `play_animation()`
 - screen helpers such as `show_image()`, `show_buttons()`, `hide_input()`, `black()`
 
@@ -298,6 +298,8 @@ It stores:
 - topics of interest
 
 Participant transcripts are written under `participants/<participant_id>.json` in the current working directory by default. When a `participant_id` is provided, continuity is restored through `UserModel` and saved back at the end of the session.
+
+With `persist_state=False` nothing is written to `participants/` and `UserModel` does not use SIC's Redis datastore component; with `use_redis_datastore=False` only the latter. Neither affects SIC's Redis pub/sub connection. `UserModel` tries to connect to the datastore once per process: after a failure, `user_model._datastore_failed` keeps later sessions from waiting for the timeout again.
 
 The transcript is also the session log, saved after every event. `SessionManager.run_async()` passes dialogs a `SessionHistory` (`session_log.py`), a `list` whose `append()` adds a `timestamp` and calls `ConversationState.record_event()`, which appends the event to the session and saves the file. Dialogs record moves through `MiniDialog._record_robot()` / `_record_question()` / `_record_answer()` / `_record_system()`. `_record_question()` and `_record_answer()` go through `_record_robot()` and `_record_user()`, the recording methods of earlier versions, which are kept so custom dialog types and code that wraps them keep working: `_record_robot()` logs an `ask_*` text as `question`, and `_record_user()` logs its text as `text` (without NLU data when called directly; `_record_answer()` passes what the NLU heard). `_record_answer()` takes the NLU data from `ConversationAgent.last_nlu_result` and `last_attempts` (filled by `_listen_attempt()` on every listen in `ask_yesno` / `ask_open` / `ask_options`). Robot speech events get the `character` of the move being executed (`MiniDialog._move_stack`, kept by `_dispatch_move()`). `SessionManager.run_async()` also logs `control` events (through `SessionControl.add_listener()`), and a `session_end` event with `completed` and `reason` (`_stop_reason()` for a stop or crash). The SIC framework installs its own Ctrl+C handler that ends the process with `os._exit()`, so no exception reaches the session: `SessionManager.run()` puts its own SIGINT/SIGTERM handler in front of it (`_install_stop_handlers()`), which logs `session_end` and then calls the previous handler. SIC's shutdown can hang (seen while stopping the desktop microphone) and SIC ignores further Ctrl+C presses while shutting down, so the handler also starts a timer that ends the process with `os._exit(1)` after `STOP_GRACE_SECONDS`, and a second Ctrl+C ends it at once. Ctrl+Break (`SIGBREAK`, Windows) is handled the same way. `_atomic_write_json()` uses a separate temporary file per write, so that save cannot get mixed with one it interrupted. See the README's "Session log" section for the format.
 

@@ -362,6 +362,27 @@ Both settings can be used in `InteractionConfig` (as arguments or in `listen_set
 
 ---
 
+### When the LLM fails
+
+An error of the LLM never stops the session. It is logged with its reason, and the robot skips the follow-up sentence. An LLM dialog tries again once. If that fails too, the dialog ends and the session continues with what comes next.
+
+```python
+llm = OpenAIGPTProvider(timeout=20)
+
+agent = ConversationAgent(
+    ...,  # device and providers as in the setups above
+    llm_provider=llm,
+    int_config=InteractionConfig(llm_failure_text="My head is a bit fuzzy. Let's do something else!"),
+)
+```
+
+| Setting | Default | Effect |
+|---|---|---|
+| `timeout` of `OpenAIGPTProvider` | `20` | Seconds to wait for an answer of the LLM. After that the request counts as failed |
+| `llm_failure_text` of `InteractionConfig` | `None` | What the robot says when an LLM dialog ends because the LLM fails. Can contain `%variable%` placeholders. By default it says nothing |
+
+---
+
 ### Logging
 
 | `InteractionConfig` setting | Default | Effect |

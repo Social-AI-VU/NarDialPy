@@ -1,5 +1,6 @@
 import pytest
 
+from nardial.interaction_orchestrator import InteractionConfig
 from nardial.mini_dialogs import MiniDialog, LLMDialog
 from nardial.moves import MOVE_ASK_LLM, MOVE_ANSWER_LLM, MOVE_LLM_FOLLOWUP, MOVE_ANSWER_OPEN, MOVE_ANSWER_YESNO, MOVE_ANSWER_OPTIONS
 
@@ -273,3 +274,22 @@ async def test_dispatcher_runs_llm_followup_within_ask_open(
     )
     assert any(entry['type'] == MOVE_ANSWER_OPEN for entry in session_history)
     assert any(entry['type'] == MOVE_LLM_FOLLOWUP for entry in session_history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers, max_turns, expected", [
+    ([None], 5, ["Sorry Sam!"]),
+    ([None], 1, ["Sorry Sam!"]),
+    ([None, "Hi", "Bye <<QUIT>>"], 5, ["Hi", "Bye"]),
+])
+async def test_llm_failure_text_is_said_when_the_llm_keeps_failing(
+        session_history, topics_of_interest, make_mock_agent, answers, max_turns, expected):
+    agent = make_mock_agent(ask_llm_side_effect=answers, ask_open_side_effect=["ok"])
+    agent.orchestrator.interaction_conf = InteractionConfig(llm_failure_text="Sorry %name%!")
+    md = MiniDialog('test', moves=[])
+    md.set_conversation_config(agent, session_history, topics_of_interest, {"name": "Sam"})
+
+    await md._run_llm_exchange(prompt="p", max_turns=max_turns, quit_signal="<<QUIT>>")
+
+    assert [call.args[0] for call in agent.say.call_args_list] == expected
+    assert agent.ask_llm.call_count <= 3

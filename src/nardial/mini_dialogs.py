@@ -647,7 +647,7 @@ class MiniDialog:
         for _ in range(max_turns or MAX_LLM_TURNS):
             timeout = remaining_time()
             if timeout is not None and timeout <= 0:
-                return
+                break
             llm_text = await agent.ask_llm(
                 user_prompt=None,  # already the last message in dialog_history
                 context_messages=dialog_history,
@@ -659,8 +659,7 @@ class MiniDialog:
             if llm_text is None:
                 failures += 1
                 if failures >= MAX_LLM_FAILURES:
-                    agent.orchestrator.logger.error("The LLM keeps failing. Continuing after this LLM dialog.")
-                    return
+                    break
                 continue
             failures = 0
 
@@ -702,6 +701,14 @@ class MiniDialog:
                     break
             if quit_happened:
                 return
+
+        if failures:
+            agent.orchestrator.logger.error("This LLM dialog ended because the LLM failed. The session continues.")
+            text = getattr(agent.orchestrator.interaction_conf, "llm_failure_text", None)
+            if text:
+                text = self._replace_variables(text)
+                self._record_robot(MOVE_SAY, text)
+                await agent.say(text, voice_settings=voice_settings)
 
     async def handle_move_timed_wait(self, move):
         move = MoveTimedWait.from_dict(move)

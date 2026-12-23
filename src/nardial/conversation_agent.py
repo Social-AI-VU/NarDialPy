@@ -322,14 +322,15 @@ class ConversationAgent:
             return _heuristic(raw_topics)
 
     async def ask_llm(self, user_prompt, context_messages, system_prompt, rag_enabled: bool = False,
-                index_name: str | None = None):
+                index_name: str | None = None, rag_query: str | None = None):
         """
         Send a request to the configured LLM and return the response.
 
         Parameters
         ----------
-        user_prompt : str
-            The user's input or query.
+        user_prompt : str or None
+            The user's input or query, sent as the last user message. None when it is
+            already the last message in ``context_messages``.
         context_messages : list
             Conversation history or additional context.
         system_prompt : str
@@ -338,6 +339,8 @@ class ConversationAgent:
             Whether to augment the request with context from the configured vector store.
         index_name : str, optional
             Vector store index to query. Overrides the provider's default when set.
+        rag_query : str, optional
+            Text to search the vector store with. Defaults to ``user_prompt``.
 
         Returns
         -------
@@ -350,6 +353,7 @@ class ConversationAgent:
             system_prompt,
             rag_enabled=rag_enabled,
             index_name=index_name,
+            rag_query=rag_query,
         )
 
     async def show_image(self, src: str) -> None:

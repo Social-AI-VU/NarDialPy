@@ -489,7 +489,11 @@ class InteractionOrchestrator:
         if rag_query is None:
             rag_query = user_prompt
         if rag_enabled and self.vector_store is not None and rag_query is not None and str(rag_query).strip():
-            snippets = self.vector_store.query(str(rag_query).strip(), index_name=index_name)
+            try:
+                snippets = self.vector_store.query(str(rag_query).strip(), index_name=index_name)
+            except Exception as e:
+                self.logger.error(f"Looking up knowledge for the LLM failed: {type(e).__name__}: {e}")
+                return None
             if snippets:
                 rag_prefix = (
                     "Use the following retrieved knowledge as supporting context. "
@@ -518,7 +522,7 @@ class InteractionOrchestrator:
                 return json.loads(text)
             return text
         except Exception as e:
-            print(f"Exception: {e}")
+            self.logger.error(f"LLM request failed: {type(e).__name__}: {e}")
             return None
 
     def play_audio(self, audio_file, amplified=False, log=True):

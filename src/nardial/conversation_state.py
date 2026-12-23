@@ -1,13 +1,29 @@
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from datetime import datetime
+import itertools
 import os
 import json
 import re
 import tempfile
+import time
 
 from .user_model import UserModel
 from .session_log import now_timestamp
+
+
+def _retry_while_locked(action, retry=True):
+    """Run ``action``, trying again for about half a second while the file is in use by another program.
+
+    On Windows a file that another program (e.g. a virus scanner) has open cannot be replaced, and
+    sometimes not read, which raises PermissionError. This usually lasts only a moment.
+    """
+    for delay in (0.02, 0.05, 0.1, 0.15, 0.2) if retry else ():
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(delay)
+    return action()
 
 
 class Session:
@@ -144,6 +160,8 @@ class ConversationState:
         self.completed_dialogs: List[str] = []
         self.topics_of_interest: List[str] = []
         self.sessions: List[Session] = []
+        # Participant files that could not be saved, with the file used instead (see _save_to_fallback_file()).
+        self._fallback_paths: Dict[Path, Path] = {}
 
         # participants folder inside caller's project
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
@@ -439,6 +457,10 @@ class ConversationState:
         """
         Save all sessions for a participant to a JSON transcript file.
 
+        When the file stays in use by another program, the sessions are saved to
+        ``<id> (1).json`` (or the next free number) instead. The next save that succeeds merges
+        such files into the participant file and removes them.
+
         Parameters
         ----------
         participant_id : str or None
@@ -457,15 +479,34 @@ class ConversationState:
             s for s in self.sessions
             if self._sanitize_participant_id(s.participant_id) == target_id
         ]
-        sessions: List[Session] = []
-        if keep_persisted:
-            in_memory_ids = {s.session_id for s in in_memory}
-            sessions.extend(Session(**s) for s in self._persisted_sessions_data(participant_id)
-                            if s.get("session_id") not in in_memory_ids)
-        sessions.extend(in_memory)
+        # While saving to a fallback file, try the participant file only once per save, so the
+        # interaction does not wait for it after every event.
+        retry = path not in self._fallback_paths
+        persisted: List[Dict[str, Any]] = []
+        try:
+            persisted, merged_fallbacks = self._read_participant_files(participant_id, retry=retry)
+            payload = self._transcript_payload(participant_id, in_memory, persisted if keep_persisted else [])
+            self._atomic_write_json(path, payload, announce=announce, retry=retry)
+        except PermissionError:
+            if not keep_persisted:
+                raise  # the sessions to drop would still be in the participant file
+            self._save_to_fallback_file(path, self._transcript_payload(participant_id, in_memory, persisted),
+                                        announce=announce)
+            return
+        self._fallback_paths.pop(path, None)
+        for fallback in merged_fallbacks:
+            try:
+                fallback.unlink()
+            except OSError:
+                pass
 
-        payload = {
-            "participant_id": participant_id if participant_id is not None else target_id,
+    def _transcript_payload(self, participant_id: Optional[str], in_memory: List[Session],
+                            persisted: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """The contents of a participant file; in-memory sessions replace persisted ones with the same ID."""
+        in_memory_ids = {s.session_id for s in in_memory}
+        sessions = [Session(**s) for s in persisted if s.get("session_id") not in in_memory_ids] + in_memory
+        return {
+            "participant_id": participant_id if participant_id is not None else self.ANONYMOUS_PARTICIPANT_ID,
             "sessions": [s.__dict__ for s in sessions],
             "summary": {
                 "total_sessions": len(sessions),
@@ -475,7 +516,26 @@ class ConversationState:
             },
         }
 
-        self._atomic_write_json(path, payload, announce=announce)
+    def _save_to_fallback_file(self, path: Path, payload: Dict[str, Any], announce: bool) -> None:
+        """Save next to a participant file that is in use, as ``<id> (1).json``, ``<id> (2).json``, etc.
+
+        No participant ID gives such a name: spaces and brackets are replaced in file names.
+        """
+        current = self._fallback_paths.get(path)
+        numbered = (path.with_name(f"{path.stem} ({n}).json") for n in itertools.count(1))
+        free = itertools.islice((p for p in numbered if not p.exists()), 3)
+        for fallback in [current, *free] if current else free:
+            try:
+                self._atomic_write_json(fallback, payload, announce=announce)
+            except PermissionError as e:
+                error = e
+                continue
+            if fallback != current:
+                self._fallback_paths[path] = fallback
+                print(f"[WARN] {path} is in use by another program. "
+                      f"Saving to '{fallback.name}' instead, until it is free.")
+            return
+        raise error
 
     @staticmethod
     def _sanitize_participant_id(participant_id: Optional[str]) -> str:
@@ -518,16 +578,38 @@ class ConversationState:
         return topics
 
     def _persisted_sessions_data(self, participant_id: Optional[str]) -> List[Dict[str, Any]]:
-        """Session dicts already saved in `participants/<id>.json` for this participant (may be empty)."""
+        """Session dicts already saved for this participant (may be empty), including fallback files."""
+        return self._read_participant_files(participant_id)[0]
+
+    def _read_participant_files(self, participant_id: Optional[str],
+                                retry: bool = True) -> tuple[List[Dict[str, Any]], List[Path]]:
+        """The sessions in `participants/<id>.json` and its fallback files, and the fallback files read.
+
+        Raises PermissionError when a file stays locked: treating it as empty could overwrite its sessions.
+        """
         path = self.participants_dir / f"{self._sanitize_participant_id(participant_id)}.json"
-        if not path.exists():
-            return []
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f) or {}
-        except Exception:
-            return []
-        return [s for s in data.get("sessions") or [] if isinstance(s, dict)]
+        fallbacks = [p for p in self.participants_dir.glob("* (*).json")
+                     if re.fullmatch(re.escape(path.stem) + r" \(\d+\)", p.stem)]
+        sessions: List[Dict[str, Any]] = []
+        read = []
+        for file in [path, *fallbacks]:
+            try:
+                data = json.loads(_retry_while_locked(lambda: file.read_text(encoding="utf-8"), retry)) or {}
+                found = [s for s in data.get("sessions") or [] if isinstance(s, dict)]
+            except PermissionError:
+                raise
+            except Exception:
+                continue
+            read.append(file)
+            # Of a session that is in more than one file, the version with the most events is the newest.
+            known = {s.get("session_id"): i for i, s in enumerate(sessions)}
+            for s in found:
+                i = known.get(s.get("session_id"))
+                if i is None:
+                    sessions.append(s)
+                elif len(s.get("events") or []) >= len(sessions[i].get("events") or []):
+                    sessions[i] = s
+        return sessions, [file for file in read if file != path]
 
     def _load_participant_transcript(self) -> Dict[str, Any]:
         """Load this participant's full persisted transcript (all sessions), if any.
@@ -537,20 +619,12 @@ class ConversationState:
         disk on init. `count_completed_sessions()`, `truncate_from_session()`,
         and `find_incomplete_session()` need the full session list (including
         whether each one completed) regardless of that, so they read the persisted
-        `participants/<id>.json` transcript directly instead. Returns `{}`
-        when there is no participant, or no transcript on disk yet.
+        `participants/<id>.json` transcript (and its fallback files) directly instead.
+        Returns `{}` when there is no participant.
         """
         if self.participant_id is None:
             return {}
-        safe_id = self._sanitize_participant_id(self.participant_id)
-        path = self.participants_dir / f"{safe_id}.json"
-        if not path.exists():
-            return {}
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                return json.load(f) or {}
-        except Exception:
-            return {}
+        return {"sessions": self._persisted_sessions_data(self.participant_id)}
 
     def count_completed_sessions(self) -> int:
         """Number of this participant's persisted sessions that completed (see `session_completed()`).
@@ -621,7 +695,8 @@ class ConversationState:
         return None if session_completed(last) else last
 
     @staticmethod
-    def _atomic_write_json(path: Union[str, Path], data: Dict[str, Any], announce: bool = True) -> None:
+    def _atomic_write_json(path: Union[str, Path], data: Dict[str, Any], announce: bool = True,
+                           retry: bool = True) -> None:
         """
         Safely write JSON to disk using an atomic replace.
 
@@ -645,7 +720,7 @@ class ConversationState:
         try:
             with open(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=_serialize)
-            os.replace(tmp_path, path)
+            _retry_while_locked(lambda: os.replace(tmp_path, path), retry)
         except BaseException:
             try:
                 tmp_path.unlink()

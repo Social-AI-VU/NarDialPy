@@ -223,7 +223,7 @@ It exposes task-level methods:
 - `ask_yesno(question, max_attempts=1, **kwargs)`
 - `ask_open(question, max_attempts=2, **kwargs)`
 - `ask_options(question, options, max_attempts=2, **kwargs)`
-- `ask_llm(user_prompt, context_messages, system_prompt, rag_enabled=False, index_name=None)`
+- `ask_llm(user_prompt, context_messages, system_prompt, rag_enabled=False, index_name=None, rag_query=None)`
 - `play_audio()`, `play_motion_sequence()`, `play_animation()`
 - screen helpers such as `show_image()`, `show_buttons()`, `hide_input()`, `black()`
 

@@ -354,7 +354,7 @@ Both settings can be used in `InteractionConfig` (as arguments or in `listen_set
 
 | `InteractionConfig` setting | Default | Effect |
 |---|---|---|
-| `log_level` | `sic_logging.INFO` | Lowest level of SIC log messages shown in the terminal. Use `sic_logging.DEBUG` (from `sic_framework.core`) to see everything |
+| `log_level` | `sic_logging.INFO` | Lowest level of SIC log messages shown in the terminal and written to SIC's log file. Use `sic_logging.DEBUG` (from `sic_framework.core`) to see everything |
 | `log_to_file` | `True` | Writes SIC's log, including transcripts of what was heard, to `./logs` |
 
 `log_level` applies once the agent is created. Until then, while the device and providers connect, the level is `INFO`. To see everything from the start, run this after importing `nardial` and before creating the device:

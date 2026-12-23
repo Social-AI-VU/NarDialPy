@@ -20,6 +20,12 @@ Run the full test suite (from repo root):
 python -m pytest -q
 ```
 
+Tests marked `slow` (`tests/test_periodic_insert_resume.py`) are skipped by default. Run them with `-m slow` after changing session resuming, periodic inserts or how sessions are saved:
+
+```bash
+python -m pytest -q -m slow
+```
+
 Run a single test file or test:
 
 ```bash
@@ -33,7 +39,7 @@ python -m pytest tests/test_moves.py::test_name -q
 
 There is no configured linter/formatter (no ruff/black/flake8 config in `pyproject.toml`) — match existing code style.
 
-CI (`.github/workflows/publish.yml`) runs `python -m pytest -q` on release and only then builds/publishes to PyPI on tagged releases (`vX.Y.Z`).
+CI (`.github/workflows/publish.yml`) runs all tests, including the slow ones, on release and only then builds/publishes to PyPI on tagged releases (`vX.Y.Z`).
 
 ## Architecture
 

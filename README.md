@@ -220,6 +220,18 @@ agent = ConversationAgent(
 
 ---
 
+### Local Whisper
+
+`LocalWhisperNLUProvider` stops listening when it hears a pause. Set `phrase_time_limit` to also stop after a number of seconds of speech, for example in a noisy room (default: no limit):
+
+```python
+from nardial.providers.nlu.whisper import LocalWhisperNLUProvider
+
+nlu = LocalWhisperNLUProvider(mic=device.get_mic(), phrase_time_limit=10)
+```
+
+---
+
 ### Pepper robot
 
 Swap the device adapter and TTS provider — everything else stays the same:
@@ -339,7 +351,7 @@ agent = ConversationAgent(
 { "type": "ask_open", "text": "Wat heb je vandaag gedaan?", "vad_silence_delay": 1.2 }
 ```
 
-Listening stops once the user has spoken and then been silent for `vad_silence_delay` seconds; what Dialogflow heard so far is used as the answer. Silence before the user starts speaking never stops listening, so the `timeout` still applies to users who do not answer. The SIC service judges speech over a one-second window, so it reports the end of speech about 1 s late; `vad_silence_delay` comes on top of that. With the default 0.5 s, answers on a desktop came in about 1.5–1.8 s after the user stopped speaking, against 6–9 s when Dialogflow decided on its own. Too short a delay cuts off users who pause mid-sentence, so open questions usually need a longer delay than yes/no questions.
+Listening stops once the user has spoken and then been silent for `vad_silence_delay` seconds; what Dialogflow heard so far is used as the answer. The user counts as having spoken once Dialogflow has transcribed at least one word, so the robot's own voice or background noise picked up by the VAD cannot end the listen. Silence before the user starts speaking never stops listening, so the `timeout` still applies to users who do not answer. The SIC service judges speech over a one-second window, so it reports the end of speech about 1 s late; `vad_silence_delay` comes on top of that. With the default 0.5 s, answers on a desktop came in about 1.5–1.8 s after the user stopped speaking, against 6–9 s when Dialogflow decided on its own. Too short a delay cuts off users who pause mid-sentence, so open questions usually need a longer delay than yes/no questions.
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -347,6 +359,22 @@ Listening stops once the user has spoken and then been silent for `vad_silence_d
 | `vad_silence_delay` | `0.5` | Seconds of silence after speech before listening stops |
 
 Both settings can be used in `InteractionConfig` (as arguments or in `listen_settings`) and in `ask_yesno`, `ask_open`, `ask_options` and `ask_llm` moves. They combine with the keyword shortcut: whichever stops listening first wins.
+
+---
+
+### Logging
+
+| `InteractionConfig` setting | Default | Effect |
+|---|---|---|
+| `log_level` | `sic_logging.INFO` | Lowest level of SIC log messages shown in the terminal. Use `sic_logging.DEBUG` (from `sic_framework.core`) to see everything |
+| `log_to_file` | `True` | Writes SIC's log, including transcripts of what was heard, to `./logs` |
+
+`log_level` applies once the agent is created. Until then, while the device and providers connect, the level is `INFO`. To see everything from the start, run this after importing `nardial` and before creating the device:
+
+```python
+from sic_framework.core import sic_logging
+sic_logging.set_log_level(sic_logging.DEBUG)
+```
 
 ---
 
@@ -380,6 +408,23 @@ manager.run()
 The session continues where it was on the agenda: at the agenda item of the last dialog that started. Agenda items before it are not run again, and a slot continues with what it has left: a slot with `count_max: 3` that already finished 2 dialogs runs 1 more, and a timed slot only runs for its remaining time (worked out from the timestamps in the log). A dialog that was interrupted (a `dialog_start` without a `dialog_end`) does not count as done: it can be picked again and starts from the beginning. Variables (`set_variable`) are kept in Redis; without a running Redis server, a name asked before the stop is not known after it. Pass the same agenda as in the stopped run, since the position is stored as an index into it. Sessions logged by earlier versions (without `agenda_index`) continue after the last plain dialog id on the agenda that already ran.
 
 See [Developer Flow](docs/DEVELOPER_README.md) for more on session/state handling.
+
+### Storing session data
+
+These `SessionManager` options are on by default:
+
+| Option | Effect when `False` |
+|---|---|
+| `persist_state` | The session log, user model and completed dialogs are only kept in memory: nothing is written to `participants/` or to the Redis datastore. The session cannot be resumed, and the participant's next session does not know which dialogs were done |
+| `print_session_history` | The session history and topics of interest are not printed at the end of the session |
+| `use_redis_datastore` | The user model is kept in memory, without connecting to SIC's Redis datastore component. The session log is still written |
+
+The two datastore-related options do not affect the Redis server that SIC itself needs to run. To keep transcripts out of the files, combine `persist_state=False` with `InteractionConfig(log_to_file=False)`:
+
+```python
+agent = ConversationAgent(..., int_config=InteractionConfig(log_to_file=False))
+manager = SessionManager(agent=agent, ..., persist_state=False, print_session_history=False)
+```
 
 ### Session log
 

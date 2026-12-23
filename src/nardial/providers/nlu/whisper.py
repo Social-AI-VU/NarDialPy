@@ -36,20 +36,25 @@ class LocalWhisperNLUProvider:
         Seconds a pause or skip waits for the transcript after listening is stopped.
         Defaults to 30.0 because Whisper transcribes after recording stops (~10 s with
         large-v3-turbo on CPU); a smaller model can use less.
+    phrase_time_limit : float, optional
+        Longest answer to record, in seconds. Whisper stops listening when it hears a pause, which
+        may never come in a noisy room; with a limit it stops then and transcribes what it recorded.
+        Defaults to None: no limit.
     """
 
     def __init__(self, conf: LocalWhisperConf = None, mic: Any = None,
-                 stop_grace_seconds: float = 30.0):
+                 stop_grace_seconds: float = 30.0, phrase_time_limit: float | None = None):
         self._whisper = LocalWhisper(ip="localhost", conf=conf or LocalWhisperConf(), input_source=mic)
         self._mic_name = getattr(mic, "component_name", "")
         self.stop_grace_seconds = stop_grace_seconds
+        self.phrase_time_limit = phrase_time_limit
 
     def listen(self, context: str | None = None, timeout: float = 10.0) -> NLUResult:
         try:
             # timeout: seconds to wait for speech to start (passed to VAD)
             # The outer SIC network timeout is timeout + 60 to cover transcription time.
             reply = self._whisper.request(
-                GetTranscript(timeout=timeout),
+                GetTranscript(timeout=timeout, phrase_time_limit=self.phrase_time_limit),
                 timeout=timeout + 60,
             )
             transcript = reply.transcript.strip() if reply and reply.transcript else ""

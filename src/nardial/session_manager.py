@@ -32,7 +32,8 @@ class SessionManager:
 
     def __init__(self, session_agenda: list, agent: ConversationAgent, dialog_json_path: str, participant_id=None,
                  session_plan_path=None, session_index=None, reset_history_from_session=None, resume: bool = False,
-                 dialog_types_path=None, inserts=None):
+                 dialog_types_path=None, inserts=None, persist_state: bool = True, print_session_history: bool = True,
+                 use_redis_datastore: bool = True):
         """
         Initialize a session manager.
 
@@ -63,7 +64,18 @@ class SessionManager:
             (`PeriodicInsert` instances or their dict form), e.g. one of a set
             of selected dialogs every 2 minutes across all agenda items. A session plan template
             with its own `inserts` overrides this list.
+        :param persist_state: When False, the session log, user model and completed dialogs are only
+            kept in memory: nothing is written to `participants/` or to the Redis datastore. The
+            session can then not be resumed, and a next session does not know about it.
+        :param print_session_history: When False, the session history and topics of interest are not
+            printed at the end of the session.
+        :param use_redis_datastore: When False, the user model is kept in memory without trying to
+            connect to SIC's Redis datastore component. The session log is still written to
+            `participants/`, and SIC's Redis pub/sub connection is not affected.
         """
+        if reset_history_from_session is not None and not persist_state:
+            raise ValueError("reset_history_from_session changes the saved history, "
+                             "so it cannot be combined with persist_state=False")
         self.session_agenda = session_agenda
         self.inserts = [PeriodicInsert.coerce(insert) for insert in (inserts or [])]
         self.dialog_types_path = dialog_types_path
@@ -76,6 +88,7 @@ class SessionManager:
         self.session_index = session_index
         self.reset_history_from_session = reset_history_from_session
         self.resume = resume
+        self.print_session_history = print_session_history
         # Dialog ids already run in an incomplete session being resumed; kept
         # separate from conversation_state.completed_dialogs (see
         # _build_agenda_context()) so a crash-free session behaves identically
@@ -85,7 +98,8 @@ class SessionManager:
         # agenda to continue (see _resume_position()).
         self._resume_events: list = []
 
-        self.conversation_state = ConversationState(participant_id=participant_id)
+        self.conversation_state = ConversationState(participant_id=participant_id, persist_state=persist_state,
+                                                    use_redis_datastore=use_redis_datastore)
 
         if self.reset_history_from_session is not None:
             print(f"[WARN] Destructively resetting history for participant_id={participant_id!r} "
@@ -350,8 +364,9 @@ class SessionManager:
         if control is not None:
             await self.agent.orchestrator.stop_controls()
 
-        print(json.dumps(session_history, indent=2))
-        print("Topics of interest:", self.conversation_state.topics_of_interest)
+        if self.print_session_history:
+            print(json.dumps(session_history, indent=2))
+            print("Topics of interest:", self.conversation_state.topics_of_interest)
 
         # Condense topics_of_interest into single-word keywords
         topics_of_interest = await self.condense_topics(self.conversation_state.topics_of_interest)
@@ -719,7 +734,8 @@ class SessionManager:
         """
         try:
             result = await self.agent.extract_topics_with_llm(list(topics_of_interest))
-            print(f"[DEBUG] Condensed topics: {result}")
+            if self.print_session_history:
+                print(f"[DEBUG] Condensed topics: {result}")
             return result
         except Exception as e:
             print(f"[WARN] Topic condensation failed: {e}")

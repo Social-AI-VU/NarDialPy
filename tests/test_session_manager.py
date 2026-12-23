@@ -1,5 +1,5 @@
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from nardial.agenda.session_plan import SessionPlan, SessionTemplate
 from nardial.controls import SessionControl
@@ -692,3 +692,21 @@ def test_resume_runs_an_interrupted_fixed_dialog_again(tmp_path, monkeypatch, ma
 
     assert say_texts(agent) == ["Hello!", "Bye!"]
 
+
+def test_persist_state_off_stores_nothing(tmp_path, monkeypatch, make_mock_agent):
+    datastore = Mock()
+    monkeypatch.setattr("nardial.user_model._HAS_REDIS_DS", True)
+    monkeypatch.setattr("nardial.user_model.RedisDatastoreConf", Mock())
+    monkeypatch.setattr("nardial.user_model.RedisDatastore", datastore)
+    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC])
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+
+    manager = SessionManager(session_agenda=["greeting_1"], agent=make_mock_agent(), dialog_json_path=dialog_path,
+                             participant_id="p1", persist_state=False)
+    manager.run()
+
+    assert list(workdir.iterdir()) == []
+    datastore.assert_not_called()
+    assert manager.conversation_state.completed_dialogs == ["greeting_1"]

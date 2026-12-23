@@ -27,6 +27,10 @@ except Exception:
     RedisDatastore = None
     _HAS_REDIS_DS = False
 
+# Set after the first failed connection, so later sessions in this process do not wait for the
+# connection timeout (30 s when the datastore component is not running) again.
+_datastore_failed = False
+
 # Reserved keys used internally to persist continuity data alongside regular user-model values.
 _KEY_COMPLETED_DIALOGS = "_completed_dialogs"
 _KEY_TOPICS_OF_INTEREST = "_topics_of_interest"
@@ -39,17 +43,19 @@ class UserModel:
     It keeps a small in-memory cache (snapshot) to retain compatibility with code expecting a mapping.
 
     Behavior:
-    - If the SIC Redis client is available, connect to the default RedisDatastore.
+    - If the SIC Redis client is available, connect to the default RedisDatastore, unless
+      ``use_redis_datastore`` is False or connecting already failed in this process.
     - If no datastore can be used, remain in pure in-memory mode.
     """
 
-    def __init__(self, *, participant_id: Optional[str] = None):
+    def __init__(self, *, participant_id: Optional[str] = None, use_redis_datastore: bool = True):
+        global _datastore_failed
         self._cache: Dict[str, Any] = {}
         self._pid = participant_id
         self._datastore = None
 
         # Attempt to create a default RedisDatastore.
-        if _HAS_REDIS_DS and RedisDatastoreConf and RedisDatastore:
+        if use_redis_datastore and not _datastore_failed and _HAS_REDIS_DS and RedisDatastoreConf and RedisDatastore:
             try:
                 conf = RedisDatastoreConf(
                     host="127.0.0.1",
@@ -60,9 +66,12 @@ class UserModel:
                     developer_id=0,
                 )
                 self._datastore = RedisDatastore(conf=conf)
-            except Exception:
+            except Exception as e:
                 # If any error occurs, fall back to in-memory only.
                 self._datastore = None
+                _datastore_failed = True
+                print(f"[WARN] No Redis datastore, so the user model is only kept in memory. "
+                      f"Not trying again until the program restarts. ({e})")
 
     def set_participant(self, participant_id: Optional[str]):
         self._pid = participant_id

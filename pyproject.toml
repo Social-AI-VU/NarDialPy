@@ -23,7 +23,7 @@ maintainers = [
 ]
 
 dependencies = [
-  "social-interaction-cloud>=2.5.2",
+  "social-interaction-cloud>=2.5.3",
   "pynput>=1.7",
 ]
 

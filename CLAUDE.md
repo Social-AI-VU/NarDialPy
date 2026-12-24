@@ -37,6 +37,8 @@ python -m pytest tests/test_moves.py::test_name -q
 
 `tests/conftest.py` stubs out `sic_framework` module internals and forces `UserModel` into in-memory mode (no live Redis needed) via an autouse fixture — tests do not require Redis, Dialogflow, or other live services to run. It also provides `make_mock_agent`, a factory for a mocked `ConversationAgent` used across move/dialog tests.
 
+**Which tests to commit:** test as much as needed to verify a fix or feature, but only commit tests that are worth keeping: they protect key functionality, or behavior whose failure would go unnoticed. Leave out tests that only confirm a fix once, repeat existing coverage, or mostly check mocks and internals. Say in the PR description how the change was verified, including tests that were not committed.
+
 There is no configured linter/formatter (no ruff/black/flake8 config in `pyproject.toml`) — match existing code style.
 
 CI (`.github/workflows/publish.yml`) runs all tests, including the slow ones, on release and only then builds/publishes to PyPI on tagged releases (`vX.Y.Z`).
@@ -82,7 +84,7 @@ Each provider role (`device`, `tts`, `nlu`, `llm`, `vector_store`, `screen`) has
 1. Add the move type constant / typed helper class in `moves.py`.
 2. Add it to `ALLOWED_MOVE_TYPES` in `authoring/factory.py` and extend `MoveFactory.validate()`.
 3. Add a branch in `MiniDialog._dispatch_move()` and implement `handle_move_<name>()` in `mini_dialogs.py`.
-4. Update README.md's move-type table and add tests.
+4. Update README.md's move-type table, and add tests worth keeping (see "Which tests to commit").
 
 ### Adding a new provider
 

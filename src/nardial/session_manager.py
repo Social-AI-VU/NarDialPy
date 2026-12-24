@@ -33,7 +33,7 @@ class SessionManager:
     def __init__(self, session_agenda: list, agent: ConversationAgent, dialog_json_path: str, participant_id=None,
                  session_plan_path=None, session_index=None, reset_history_from_session=None, resume: bool = False,
                  dialog_types_path=None, inserts=None, persist_state: bool = True, print_session_history: bool = True,
-                 use_redis_datastore: bool = True):
+                 use_redis_datastore: bool = True, require_redis_datastore: bool = False):
         """
         Initialize a session manager.
 
@@ -72,6 +72,9 @@ class SessionManager:
         :param use_redis_datastore: When False, the user model is kept in memory without trying to
             connect to SIC's Redis datastore component. The session log is still written to
             `participants/`, and SIC's Redis pub/sub connection is not affected.
+        :param require_redis_datastore: When True, raise a RuntimeError here if the user model cannot be
+            read from or saved to the Redis datastore, instead of continuing in memory. Needs a
+            `participant_id`. A failure later in the session only prints a warning.
         """
         if reset_history_from_session is not None and not persist_state:
             raise ValueError("reset_history_from_session changes the saved history, "
@@ -99,7 +102,8 @@ class SessionManager:
         self._resume_events: list = []
 
         self.conversation_state = ConversationState(participant_id=participant_id, persist_state=persist_state,
-                                                    use_redis_datastore=use_redis_datastore)
+                                                    use_redis_datastore=use_redis_datastore,
+                                                    require_redis_datastore=require_redis_datastore)
 
         if self.reset_history_from_session is not None:
             print(f"[WARN] Destructively resetting history for participant_id={participant_id!r} "

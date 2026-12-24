@@ -266,7 +266,7 @@ Providers are protocol-based adapters. Each provider role has a small required i
 | Device | Hardware setup, microphone, audio playback, animations, LEDs, listening signals, disconnect | `DesktopAdapter`, `PepperAdapter`, `NaoAdapter`, `AlphaminiAdapter`, `ReachyMiniAdapter` |
 | TTS | Convert text into speech/audio and play it on the configured device | `GoogleTTSProvider`, `ElevenLabsTTSProvider`, `NaoqiTTSProvider`, `NullTTSProvider`     |
 | NLU | Listen for user input and return `NLUResult(transcript, intent, confidence)` | `DialogflowNLUProvider`, `WrittenKeywordNLUProvider`                                    |
-| LLM | Complete a list of chat-like `Message` objects under a system prompt | `OpenAIGPTProvider`, `EchoLLMProvider`                                                  |
+| LLM | Complete a list of chat-like `Message` objects under a system prompt | `SICLLMProvider`, `OpenAIGPTProvider`, `EchoLLMProvider`                                |
 | Vector store | Ingest/query retrieval snippets for RAG | `RedisVectorStoreProvider`, `NullVectorStoreProvider`                                   |
 | Screen | Display transcripts/media/HTML and collect browser input | `SICScreenAdapter`, `PepperTabletScreenAdapter`, `NullScreenProvider`                   |
 | VAD (optional) | Report when the user starts and stops speaking, for `vad_endpointing` | `SICVoiceDetectionProvider` |

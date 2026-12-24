@@ -82,8 +82,10 @@ pip install nardial
 | `google-tts` | Google Cloud Text-to-Speech | `pip install "nardial[google-tts]"` |
 | `elevenlabs` | ElevenLabs Text-to-Speech | `pip install "nardial[elevenlabs]"` |
 | `dialogflow` | Google Dialogflow NLU | `pip install "nardial[dialogflow]"` |
-| `openai` | OpenAI GPT | `pip install "nardial[openai]"` |
-| `all` | All of the above | `pip install "nardial[all]"` |
+| `llm` | LLMs of OpenAI, Hugging Face, or your own server | `pip install "nardial[llm]"` |
+| `llm-anthropic` | The same, plus the Claude models of Anthropic | `pip install "nardial[llm-anthropic]"` |
+| `openai` | OpenAI GPT, for applications that use `OpenAIGPTProvider` | `pip install "nardial[openai]"` |
+| `all` | All of the above, except `llm-anthropic` | `pip install "nardial[all]"` |
 
 For robot devices, install the matching SIC device extra directly:
 
@@ -97,10 +99,11 @@ Pepper and NAO are included in the base SIC package.
 ### 5. Configure Credentials
  * Create a `conf` folder at the root of your project.
  * Create a Google cloud project (for Dialogflow and google-tts services) and save the generated keyfile to `conf/google/google_keyfile.json`. Instructions [here](https://socialrobotics.atlassian.net/wiki/spaces/CBSR/pages/2205155343/Getting+a+google+dialogflow+key).
- * Create an OpenAI account, and generate an [API key](https://developers.openai.com/api/docs/quickstart) and save it to `conf/.env` with the following content:
+ * For an LLM of OpenAI, create an OpenAI account, and generate an [API key](https://developers.openai.com/api/docs/quickstart) and save it to `conf/.env` with the following content:
 ```bash
 OPENAI_API_KEY="your key"
 ```
+   See [Choosing an LLM](#choosing-an-llm) for other providers.
 
 > ⚠️ Never commit credential files to version control.
 
@@ -119,7 +122,7 @@ redis-server conf/redis/redis.conf
 ```bash
 run-dialogflow
 run-google-tts
-run-gpt
+run-llm
 ```
 
 ---
@@ -143,7 +146,8 @@ NarDialPy is built around a set of provider protocols. Each protocol defines a r
 | | `NullTTSProvider` | `nardial.providers.tts.null`                 | base (prints to terminal) |
 | **NLU** | `DialogflowNLUProvider` | `nardial.providers.nlu.dialogflow`           | `nardial[dialogflow]` |
 | | `WrittenKeywordNLUProvider` | `nardial.providers.nlu.written_keyword`      | base (keyboard input) |
-| **LLM** | `OpenAIGPTProvider` | `nardial.providers.llm.openai_gpt`           | `nardial[openai]` |
+| **LLM** | `SICLLMProvider` | `nardial.providers.llm.sic_llm`              | `nardial[llm]` + `run-llm` |
+| | `OpenAIGPTProvider` | `nardial.providers.llm.openai_gpt`           | `nardial[openai]` + `run-gpt`. For existing applications |
 | | `EchoLLMProvider` | `nardial.providers.llm.echo`                 | base (echoes user input) |
 | **Screen** | `ScreenProvider` / `SICScreenAdapter` / `PepperTabletScreenAdapter` | `nardial.providers.screen`                   | browser display via SIC webserver |
 | **Vector store** | `RedisVectorStoreProvider` | `nardial.providers.vector_store.redis_store` | base + running Redis |
@@ -184,12 +188,13 @@ agent = ConversationAgent(
 import json, logging
 from sic_framework.devices.desktop import Desktop
 from sic_framework.services.dialogflow.dialogflow import DialogflowConf
+from sic_framework.services.llm import LLMConf
 
 from nardial.providers.device.desktop import DesktopAdapter
 from nardial.providers.tts.google import GoogleTTSProvider, GoogleTTSConf
 from nardial.providers.tts.cacher import TTSCacher
 from nardial.providers.nlu.dialogflow import DialogflowNLUProvider
-from nardial.providers.llm.openai_gpt import OpenAIGPTProvider
+from nardial.providers.llm.sic_llm import SICLLMProvider
 from nardial.conversation_agent import ConversationAgent
 
 desktop = Desktop()
@@ -208,7 +213,9 @@ nlu = DialogflowNLUProvider(
     mic=desktop.mic,
 )
 
-llm = OpenAIGPTProvider(api_key="<YOUR_OPENAI_KEY>")
+llm = SICLLMProvider(conf=LLMConf(
+    provider="openai", model="gpt-6-luna", reasoning_effort="none", api_key="<YOUR_OPENAI_KEY>",
+))
 
 agent = ConversationAgent(
     device=device,
@@ -217,6 +224,37 @@ agent = ConversationAgent(
     llm_provider=llm,
 )
 ```
+
+---
+
+### Choosing an LLM
+
+`SICLLMProvider` uses the LLM service of SIC (`run-llm`). `LLMConf` says which provider and model answer:
+
+```python
+from os import environ
+from sic_framework.services.llm import LLMConf
+from nardial.providers.llm.sic_llm import SICLLMProvider
+
+# OpenAI
+conf = LLMConf(provider="openai", model="gpt-6-luna", reasoning_effort="none", api_key=environ["OPENAI_API_KEY"])
+
+# Anthropic. Needs nardial[llm-anthropic].
+conf = LLMConf(provider="anthropic", model="claude-haiku-5-5", reasoning_effort="none", api_key=environ["ANTHROPIC_API_KEY"])
+
+# A model on a machine in the lab
+conf = LLMConf(provider="local", model="gemma4")
+
+llm = SICLLMProvider(conf=conf, timeout=20)
+```
+
+- For a service on another machine, add its address: `SICLLMProvider(conf=conf, ip="192.168.0.10")`.
+- Many models reason before they answer, which is slow in a conversation. `reasoning_effort="none"` turns that off for OpenAI and Anthropic, if the model allows it.
+- An answer has at most 100 tokens. Set `max_tokens` in `LLMConf` if the robot has to say more, or if the model reasons.
+
+The [SIC documentation](https://social-ai-vu.github.io/social-interaction-cloud/api/llm.html) has all providers and settings.
+
+`OpenAIGPTProvider` still works for existing applications, with `nardial[openai]` and `run-gpt`.
 
 ---
 
@@ -380,7 +418,7 @@ Each setting is a text or a list of texts. From a list, the robot picks a random
 ```python
 agent = ConversationAgent(
     ...,  # device and providers as in the setups above
-    llm_provider=OpenAIGPTProvider(timeout=20),
+    llm_provider=SICLLMProvider(conf=llm_conf, timeout=20),
     int_config=InteractionConfig(
         llm_followup_fallback=["Thanks for telling me!", "Good to know!"],
         llm_turn_fallback=["Can you tell me more about that?", "What makes you say that?"],
@@ -412,7 +450,7 @@ agent = ConversationAgent(
 
 Without an opening or turn text, the robot is silent and asks the LLM once more. Without any texts, it skips the follow-up sentence, and it ends a failed LLM dialog without saying anything.
 
-`OpenAIGPTProvider(timeout=20)` sets how many seconds the robot waits for an answer. After that the request counts as failed.
+`SICLLMProvider(conf=..., timeout=20)` sets how many seconds the robot waits for an answer. After that the request counts as failed.
 
 ---
 

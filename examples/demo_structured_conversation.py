@@ -9,7 +9,7 @@ This demo depends on external services for speech, language understanding, and L
 -------------------------
 From the repository root:
     pip install -e .
-    pip install --upgrade "social-interaction-cloud[dialogflow,google-tts,openai-gpt]"
+    pip install --upgrade "social-interaction-cloud[dialogflow,google-tts,llm]"
 -------------------------
 2. Configure credentials
 -------------------------
@@ -29,7 +29,7 @@ You MUST run these in separate terminals BEFORE starting the demo:
     conf/redis/redis-server.exe conf/redis/redis.conf
     run-dialogflow
     run-google-tts
-    run-gpt
+    run-llm
 =========================
 """
 import json
@@ -41,11 +41,12 @@ from dotenv import load_dotenv
 from sic_framework.devices.common_desktop.desktop_speakers import SpeakersConf
 from sic_framework.devices.desktop import Desktop
 from sic_framework.services.dialogflow.dialogflow import DialogflowConf
+from sic_framework.services.llm import LLMConf
 
 from nardial.providers.device.desktop import DesktopAdapter
 from nardial.providers.tts.google import GoogleTTSProvider, GoogleTTSConf
 from nardial.providers.nlu.dialogflow import DialogflowNLUProvider
-from nardial.providers.llm.openai_gpt import OpenAIGPTProvider
+from nardial.providers.llm.sic_llm import SICLLMProvider
 from nardial.conversation_agent import ConversationAgent
 from nardial.interaction_orchestrator import InteractionConfig
 from nardial.session_manager import SessionManager
@@ -96,8 +97,13 @@ if __name__ == '__main__':
 
     # --- LLM (optional) ---
     # Reads OPENAI_API_KEY from the environment (loaded via dotenv above).
-    # Pass api_key="..." explicitly if you prefer not to use dotenv.
-    llm = OpenAIGPTProvider(api_key=os.getenv("OPENAI_API_KEY"))
+    # For another company or model, change the settings in LLMConf.
+    llm = SICLLMProvider(conf=LLMConf(
+        provider="openai",
+        model="gpt-6-luna",
+        reasoning_effort="none",  # reasoning is slow in a conversation
+        api_key=os.getenv("OPENAI_API_KEY"),
+    ))
 
     # --- Behavioral config ---
     interaction_config = InteractionConfig(

@@ -1,4 +1,9 @@
 """Tests for provider protocols and their null/echo implementations."""
+import importlib
+import sys
+from types import ModuleType
+from unittest.mock import Mock
+
 import pytest
 
 from nardial.providers.tts import TTSProvider
@@ -161,3 +166,33 @@ def test_interaction_config_custom_values():
     assert config.language == "nl"
     assert config.post_speech_delay == 1.5
     assert config.signal_listening_behavior is False
+
+
+# ---------------------------------------------------------------------------
+# SICLLMProvider and OpenAIGPTProvider
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("module_name, class_name, args", [
+    ("sic_llm", "SICLLMProvider", {"conf": "conf"}),
+    ("openai_gpt", "OpenAIGPTProvider", {"api_key": "key"}),
+])
+def test_sic_llm_providers(monkeypatch, module_name, class_name, args):
+    sic_llm = Mock()  # LLM, GPT and their messages
+    monkeypatch.setitem(sys.modules, "sic_framework.services", ModuleType("sic_framework.services"))
+    monkeypatch.setitem(sys.modules, "sic_framework.services.llm", sic_llm)
+    for name in ("sic_llm", "openai_gpt"):
+        monkeypatch.delitem(sys.modules, "nardial.providers.llm." + name, raising=False)
+    provider = getattr(importlib.import_module("nardial.providers.llm." + module_name), class_name)(timeout=3, **args)
+
+    connector, request = (sic_llm.LLM, sic_llm.LLMRequest) if module_name == "sic_llm" else (sic_llm.GPT, sic_llm.GPTRequest)
+    connector.return_value.request.return_value = Mock(response=" Hello ", error=None)
+    messages = [Message(role="assistant", content="Hi"), Message(role="user", content="Hey")]
+    assert provider.complete(messages, "Be nice") == "Hello"
+    request.assert_called_once_with(
+        prompt="Hey", context_messages=[{"role": "assistant", "content": "Hi"}], system_message="Be nice")
+    connector.return_value.request.assert_called_once_with(request.return_value, timeout=3)
+
+    # An error is not an answer
+    connector.return_value.request.return_value = Mock(response="", error="wrong key")
+    with pytest.raises(RuntimeError, match="wrong key"):
+        provider.complete(messages)

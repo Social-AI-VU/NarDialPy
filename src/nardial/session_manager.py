@@ -725,7 +725,7 @@ class SessionManager:
 
     async def condense_topics(self, topics_of_interest):
         """
-        Reduce a list of topics of interest into concise keywords using GPT.
+        Reduce a list of topics of interest into concise keywords using the LLM.
 
         Falls back to the original list if extraction fails.
 

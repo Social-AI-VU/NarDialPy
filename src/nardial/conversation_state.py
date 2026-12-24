@@ -317,7 +317,7 @@ class ConversationState:
         sess = self._get_session(session_id)
         sess.events.extend(list(events or []))
 
-    def record_event(self, session_id: str, event: Dict[str, Any]) -> None:
+    def record_event(self, session_id: str, event: Dict[str, Any], save: bool = True) -> None:
         """
         Append one event to a session and save the participant log straight away.
 
@@ -330,9 +330,13 @@ class ConversationState:
             Target session ID.
         event : dict
             The event, including its timestamp.
+        save : bool
+            When False, the event is saved together with the next one.
         """
         sess = self._get_session(session_id)
         sess.events.append(event)
+        if not save:
+            return
         target_participant_id = sess.participant_id if sess.participant_id is not None else self.participant_id
         self.save_participant_transcript(target_participant_id, announce=False)
 

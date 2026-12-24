@@ -24,6 +24,9 @@ from nardial.providers.llm import LLMProvider, Message
 from nardial.providers.vector_store import VectorStoreProvider
 from nardial.providers.screen import ScreenProvider
 from nardial.providers.vad import VADProvider
+from nardial.turn_log import (
+    END_CANCELLED, END_ERROR, END_KEYWORD, END_PAUSE, END_SILENCE, END_SKIP, ListenTiming, SpeechTiming,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +124,10 @@ class InteractionConfig:
 class InteractionOrchestrator:
     # Seconds a stopped listen may take to return its result, used when the NLU provider sets no stop_grace_seconds.
     DEFAULT_STOP_GRACE_SECONDS = 3.0
+
+    # Called with an event (dict) after each listen and each time the robot spoke, with their times; see
+    # nardial.turn_log. SessionManager sets it to add them to the session log.
+    on_turn_event = None
 
     def __init__(self, device: DeviceAdapter, tts_provider: TTSProvider,
                  nlu_provider: NLUProvider, llm_provider: LLMProvider | None = None,
@@ -251,21 +258,31 @@ class InteractionOrchestrator:
                    voice_settings):
         if animated:
             self.device.play_speaking_animation(self.interaction_conf.animation_style)
+        speech = SpeechTiming()
+        finished = False
         try:
-            await asyncio.to_thread(
-                self.tts_provider.speak, text,
-                amplified=amplified,
-                always_regenerate=always_regenerate,
-                chunk_audio=chunk_audio,
-                voice_settings=voice_settings,
-            )
+            with speech:
+                await asyncio.to_thread(
+                    self.tts_provider.speak, text,
+                    amplified=amplified,
+                    always_regenerate=always_regenerate,
+                    chunk_audio=chunk_audio,
+                    voice_settings=voice_settings,
+                )
+            finished = True
         except asyncio.CancelledError:
             self.tts_provider.cancel()
             raise
+        finally:
+            self._emit_turn_event(speech.event(interrupted=not finished))
         self.log_utterance(speaker='robot', text=text)
         await self._push_transcript(text)
         if post_speech_delay and post_speech_delay > 0:
             await asyncio.sleep(post_speech_delay)
+
+    def _emit_turn_event(self, event: dict) -> None:
+        if self.on_turn_event is not None:
+            self.on_turn_event(event)
 
     async def listen(self, context=None, timeout=None, listen_type=None, keywords=None,
                      listen_settings=None) -> NLUResult:
@@ -285,8 +302,9 @@ class InteractionOrchestrator:
                 and getattr(self.nlu_provider, "supports_interim_results", False)):
             keywords = None
 
+        timing = ListenTiming(listen_type)
         hear = functools.partial(self._listen, context=context, timeout=timeout,
-                                 keywords=keywords, settings=settings)
+                                 keywords=keywords, settings=settings, timing=timing)
         control = await self._active_control()
         if control is None:
             return await hear()
@@ -297,6 +315,7 @@ class InteractionOrchestrator:
         def stop():
             nonlocal stopped
             stopped = True
+            timing.stop(END_PAUSE if control.paused else END_SKIP)
             self.nlu_provider.cancel()
 
         # How long to wait for the result after stopping; providers that transcribe after
@@ -308,40 +327,54 @@ class InteractionOrchestrator:
         result.interrupted = stopped
         return result
 
-    async def _listen(self, context, timeout, keywords=None, settings=None) -> NLUResult:
+    async def _listen(self, context, timeout, keywords=None, settings=None, timing=None) -> NLUResult:
+        timing = timing or ListenTiming()
         await self._finish_previous_listen()
         if self.interaction_conf.signal_listening_behavior:
             self.device.signal_listening(start=True)
         has_transcripts = getattr(self.nlu_provider, "supports_interim_results", False)
-        stop_vad, vad_on_interim = self._start_vad_endpointing(settings, require_transcript=has_transcripts)
-        if not has_transcripts:
-            vad_on_interim = None
+        stop_vad, vad_on_interim = self._start_vad_endpointing(settings, timing, require_transcript=has_transcripts)
+
+        def on_interim(transcript, is_final):
+            # Called from the provider's thread.
+            timing.transcript(transcript)
+            if vad_on_interim is not None:
+                vad_on_interim(transcript, is_final)
+
+        result = None
+        timing.start()
         try:
             if keywords:
                 result = await self._listen_with_keyword_shortcut(context, timeout, keywords, settings,
-                                                                  vad_on_interim)
-            elif vad_on_interim is not None:
+                                                                  timing, on_interim)
+            elif has_transcripts:
                 result = await asyncio.to_thread(
-                    self.nlu_provider.listen, context=context, timeout=timeout, on_interim=vad_on_interim
+                    self.nlu_provider.listen, context=context, timeout=timeout, on_interim=on_interim
                 )
             else:
                 result = await asyncio.to_thread(
                     self.nlu_provider.listen, context=context, timeout=timeout
                 )
         except asyncio.CancelledError:
+            timing.stop(END_CANCELLED)
             self.nlu_provider.cancel()
             raise
+        except Exception:
+            timing.stop(END_ERROR)
+            raise
         finally:
+            turn_event = timing.event(result, timeout)
             if stop_vad is not None:
                 stop_vad()
             if self.interaction_conf.signal_listening_behavior:
                 self.device.signal_listening(start=False)
+            self._emit_turn_event(turn_event)
         if result.transcript:
             self.log_utterance(speaker='user', text=result.transcript)
             await self._push_user_transcript(result.transcript)
         return result
 
-    async def _listen_with_keyword_shortcut(self, context, timeout, keywords, settings,
+    async def _listen_with_keyword_shortcut(self, context, timeout, keywords, settings, timing,
                                             also_on_interim=None) -> NLUResult:
         """Listen, but return as soon as an interim transcript matches one of ``keywords``.
 
@@ -349,7 +382,7 @@ class InteractionOrchestrator:
         transcript is accepted at once). Listening is then stopped and the matched label is
         returned as the intent right away; the provider's own late result is discarded by
         :meth:`_finish_previous_listen` at the start of the next listen. ``also_on_interim`` is
-        passed every interim transcript as well (used by VAD endpointing).
+        passed every interim transcript as well (used by VAD endpointing and the turn-taking log).
         """
         loop = asyncio.get_running_loop()
         matched = loop.create_future()
@@ -358,6 +391,7 @@ class InteractionOrchestrator:
 
         def accept(result):
             if not matched.done():
+                timing.stop(END_KEYWORD)
                 matched.set_result(result)
 
         def on_interim_in_loop(transcript, is_final):
@@ -406,7 +440,7 @@ class InteractionOrchestrator:
         self._previous_listen = listening
         return matched.result()
 
-    def _start_vad_endpointing(self, settings, require_transcript=False):
+    def _start_vad_endpointing(self, settings, timing, require_transcript=False):
         """Stop listening once the user has spoken and then been silent for ``settings.vad_silence_delay``.
 
         Returns ``(stop, on_interim)``: a function that ends the watch, and a callback for the NLU
@@ -420,6 +454,8 @@ class InteractionOrchestrator:
         arrived (a short answer), the silence wait starts when the transcript arrives. Without ``require_transcript``, a VAD report of speech counts
         too. The transcript also matters when the user answers right after the robot: the VAD then
         still reports the robot's speech and never reports a new start of speech.
+
+        ``timing`` (a ``ListenTiming``) gets every change the VAD reports.
         """
         vad = getattr(self, "vad_provider", None)
         if vad is None or settings is None or not settings.vad_endpointing:
@@ -433,6 +469,7 @@ class InteractionOrchestrator:
 
         def stop_listening():
             logger.info(f"VAD: {settings.vad_silence_delay} s of silence after speech, stop listening")
+            timing.stop(END_SILENCE)
             self.nlu_provider.cancel()
 
         def on_change_in_loop(is_speaking):
@@ -452,6 +489,7 @@ class InteractionOrchestrator:
 
         def on_change(is_speaking):
             # Called from the provider's thread, possibly after the event loop has closed.
+            timing.vad(is_speaking)
             try:
                 loop.call_soon_threadsafe(on_change_in_loop, is_speaking)
             except RuntimeError:
@@ -555,7 +593,14 @@ class InteractionOrchestrator:
             audio = wf.readframes(n_frames)
             if amplified:
                 audio = _amplify_audio(audio)
-            self.device.play_audio_bytes(audio, framerate)
+            speech = SpeechTiming()
+            finished = False
+            try:
+                with speech:
+                    self.device.play_audio_bytes(audio, framerate)
+                finished = True
+            finally:
+                self._emit_turn_event(speech.event(interrupted=not finished))
             if log:
                 self.log_utterance(speaker='robot', text=f'plays {audio_file}')
 

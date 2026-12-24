@@ -202,11 +202,9 @@ class StreamingProvider:
         self.interims = list(interims)  # (transcript, is_final, seconds before it)
         self.result = result or NLUResult(transcript="provider result", intent="provider_intent")
         self.stopped = threading.Event()
-        self.on_interim_args = []
         self.finished = threading.Event()
 
     def listen(self, context=None, timeout=10.0, on_interim=None):
-        self.on_interim_args.append(on_interim)
         self.stopped.clear()
         for transcript, is_final, delay in self.interims:
             time.sleep(delay)
@@ -300,7 +298,6 @@ async def test_shortcut_can_be_turned_off(config, listen_settings):
 
     result = await orch.listen(timeout=5, listen_type="ask_yesno", keywords=YESNO, listen_settings=listen_settings)
     assert result == provider.result
-    assert provider.on_interim_args == [None]
 
 
 async def test_no_shortcut_without_keywords_or_interim_support():

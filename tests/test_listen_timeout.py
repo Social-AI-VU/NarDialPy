@@ -125,7 +125,9 @@ def test_dialogflow_stops_at_timeout_and_keeps_final_reply(dialogflow_provider):
 
     connector.request.side_effect = request
 
-    assert provider.listen(timeout=0.05) == NLUResult(transcript="een draak", intent=None)
+    result = provider.listen(timeout=0.05)
+    assert result == NLUResult(transcript="een draak", intent=None)
+    assert result.timed_out is True
     stop = connector.send_message.call_args.args[0]
     assert isinstance(stop, _StopListeningMessage)
     assert stop.session_id == provider._request_id

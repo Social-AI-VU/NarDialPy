@@ -20,6 +20,7 @@ from nardial.conversation_state import ConversationState
 from nardial.dialog_registry import DialogRegistry
 from nardial.eligibility import is_dialog_eligible
 from nardial.session_log import TIMESTAMP_FORMAT, SessionHistory
+from nardial.turn_log import TURN_EVENT_TYPES
 
 from nardial.authoring import load_dialog_registry, load_dialog_types
 from nardial.events import EventBus
@@ -342,7 +343,10 @@ class SessionManager:
         # Every event is timestamped and saved to participants/<id>.json as it happens,
         # so the log is complete up to the moment the interaction is stopped.
         session_history = SessionHistory(
-            on_append=lambda event: self.conversation_state.record_event(self.session_id, event)
+            # Turn-taking events are saved together with the next event: saving takes time, which would
+            # delay listening right after the robot has spoken.
+            on_append=lambda event: self.conversation_state.record_event(
+                self.session_id, event, save=event.get("type") not in TURN_EVENT_TYPES)
         )
         self._session_history = session_history
         self._session_end_logged = False
@@ -356,6 +360,7 @@ class SessionManager:
             if control.paused:
                 session_history.append({"role": "system", "type": "control", "action": "pause",
                                         "start_paused": True})
+        self.agent.orchestrator.on_turn_event = self._log_turn_event
         try:
             await self._run_dialogs(agenda, session_history, control)
         except BaseException as e:
@@ -363,6 +368,7 @@ class SessionManager:
             self._log_session_end(completed=False, reason=self._stop_reason(e))
             raise
         finally:
+            self.agent.orchestrator.on_turn_event = None
             if control is not None:
                 control.remove_listener(on_control)
 
@@ -646,6 +652,12 @@ class SessionManager:
         if entered is not None and last_seen is not None:
             total += (last_seen - entered).total_seconds()
         return max(total, 0.0)
+
+    def _log_turn_event(self, event: dict) -> None:
+        """Log the times of a listen or of the robot's speech (see `nardial.turn_log`)."""
+        # Speech or listening that is cancelled by Ctrl+C ends after session_end, which must stay the last event.
+        if not self._session_end_logged:
+            self._session_history.append(event)
 
     def _log_session_end(self, completed: bool, reason: str) -> None:
         """Log the session_end event, once per session."""

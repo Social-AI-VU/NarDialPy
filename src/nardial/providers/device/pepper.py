@@ -10,6 +10,7 @@ from sic_framework.devices.common_naoqi.naoqi_motion_recorder import NaoqiMotion
 from sic_framework.devices.common_naoqi.naoqi_text_to_speech import NaoqiTextToSpeechRequest
 
 from nardial.providers.device import AnimationStyle
+from nardial.turn_log import audio_started
 
 _EXPRESSIVE_ANIMATIONS = [
     "animations/Stand/Emotions/Positive/Happy_4",
@@ -82,9 +83,11 @@ class PepperAdapter:
         return self._device.mic
 
     def play_audio_bytes(self, audio_bytes: bytes, sample_rate: int) -> None:
+        audio_started()
         self._speaker.request(AudioRequest(audio_bytes, sample_rate))
 
     def say_natively(self, text: str, language: str = "en", animated: bool = False) -> None:
+        audio_started()
         self._device.tts.request(NaoqiTextToSpeechRequest(text, animated=animated, language=language))
 
     def play_animation(self, animation_name: str, run_async: bool = False) -> None:

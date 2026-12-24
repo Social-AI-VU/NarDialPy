@@ -40,7 +40,14 @@ class DialogflowNLUProvider:
     def listen(self, context: str | None = None, timeout: float = 10.0,
                on_interim: Callable[[str, bool], None] | None = None) -> NLUResult:
         self._on_interim = on_interim
-        stopper = threading.Timer(timeout, self._stop_listening)
+        timed_out = False
+
+        def on_timeout():
+            nonlocal timed_out
+            timed_out = True
+            self._stop_listening()
+
+        stopper = threading.Timer(timeout, on_timeout)
         stopper.daemon = True
         stopper.start()
         try:
@@ -49,7 +56,7 @@ class DialogflowNLUProvider:
             )
         except TimeoutError as e:
             logger.warning(f"Dialogflow timeout: {e}")
-            return NLUResult(transcript="", intent=None)
+            return NLUResult(transcript="", intent=None, timed_out=True)
         finally:
             stopper.cancel()
             self._on_interim = None
@@ -62,7 +69,7 @@ class DialogflowNLUProvider:
         parameters = self._parameters_to_dict(query_result) if query_result else {}
         if parameters:
             logger.info(f"The detected parameters: {parameters}")
-        return NLUResult(transcript=transcript, intent=intent, parameters=parameters)
+        return NLUResult(transcript=transcript, intent=intent, parameters=parameters, timed_out=timed_out)
 
     def cancel(self) -> None:
         self._stop_listening()

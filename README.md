@@ -586,6 +586,35 @@ Each session holds its moves as `events`, each with a `timestamp` in local time:
 | `fallback` | `true` when the robot said a prepared text because the [LLM failed](#when-the-llm-fails). Only present then. |
 | `attempts` | Every try, with its own `timestamp`, `text`, `intent` and `interrupted`. Only present when the question was asked more than once. |
 
+Every time the robot speaks and every time it listens also adds a `system` event with precise times (local time, in milliseconds), to tune the listen settings and measure response times. A listen or sentence that is cut off by stopping the program is not logged.
+
+```json
+{"timestamp": "2026-05-06 15:47:02", "role": "system", "type": "robot_speech",
+ "requested_at": "2026-05-06 15:47:00.120", "audio_started_at": "2026-05-06 15:47:00.655",
+ "ended_at": "2026-05-06 15:47:02.310", "interrupted": false},
+{"timestamp": "2026-05-06 15:47:05", "role": "system", "type": "listen", "listen_type": "ask_open",
+ "started_at": "2026-05-06 15:47:02.312",
+ "vad": [{"at": "2026-05-06 15:47:03.105", "speaking": true}, {"at": "2026-05-06 15:47:04.480", "speaking": false}],
+ "first_transcript_at": "2026-05-06 15:47:03.390", "last_transcript_at": "2026-05-06 15:47:04.215",
+ "stopped_at": "2026-05-06 15:47:04.985", "ended_at": "2026-05-06 15:47:05.240", "end_reason": "silence"}
+```
+
+| Field of `robot_speech` | Meaning |
+|---|---|
+| `requested_at` | When the robot was told to say the text or play the audio file. The time until `audio_started_at` is spent on generating the speech. |
+| `audio_started_at` | When the audio was sent to the device's speakers. `null` when no audio was played, e.g. with `NullTTSProvider`. |
+| `ended_at` | When the device reported that it was done, or when the speech was interrupted. |
+| `interrupted` | `true` when a pause, a stop or an error ended the speech early. |
+
+| Field of `listen` | Meaning |
+|---|---|
+| `listen_type` | The kind of question (`ask_open`, `ask_yesno`, `ask_options`, `ask_llm`). |
+| `started_at` / `ended_at` | When listening started, and when its result was in. |
+| `vad` | When the VAD reported that speech started or stopped. Empty without [`vad_endpointing`](#end-of-speech-detection-vad). |
+| `first_transcript_at` / `last_transcript_at` | When the first interim transcript arrived, and when the transcript last changed. `null` when nothing was heard, or when the NLU provider gives no interim transcripts (Whisper). |
+| `stopped_at` | When NarDialPy decided to stop listening. `null` when the NLU provider ended it itself or the time was up. |
+| `end_reason` | `silence` (`vad_endpointing`), `keyword_shortcut`, `nlu_provider` (it decided that the user was done), `timeout`, `skip`, `pause`, `cancelled` or `error`. |
+
 Other system events:
 
 | Event | Meaning |

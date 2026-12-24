@@ -17,6 +17,8 @@ class NLUResult:
     interrupted: bool = False
     # Entities extracted alongside the intent (e.g. Dialogflow parameters).
     parameters: dict = field(default_factory=dict)
+    # Whether listening ended because the time was up, for the session log. None: the provider does not tell.
+    timed_out: bool | None = field(default=None, compare=False)
 
     @property
     def entity(self) -> str | None:

@@ -42,22 +42,18 @@ import sys
 from pathlib import Path
 
 from sic_framework.devices.pepper import Pepper
-from sic_framework.services.webserver.webserver_service import Webserver, WebserverConf
+from sic_framework.services.webserver.webserver_service import Webserver
 
 from nardial.providers.device.pepper import PepperAdapter
 from nardial.providers.tts.naoqi import NaoqiTTSProvider
 from nardial.providers.nlu.written_keyword import WrittenKeywordNLUProvider
 from nardial.providers.screen.pepper_tablet import PepperTabletScreenAdapter
+from nardial.providers.screen.webserver import screen_webserver_conf
 from nardial.conversation_agent import ConversationAgent
 from nardial.session_manager import SessionManager
 
-# Locate NarDialPy's built-in screen frontend (templates + static) using the
-# installed package path so this works for both editable and regular installs.
-import nardial.providers.screen as _screen_pkg
-_WEB_DIR = Path(_screen_pkg.__file__).parent / "web"
-
-# Assets root is the base path for any relative paths in the dialog JSON (e.g. image paths).
-assets_root = (Path(__file__).parent / "assets").resolve()
+# Images and videos: "assets/images/apple.jpg" in the dialog JSON is images/apple.jpg in this folder.
+assets_root = Path(__file__).parent / "assets"
 
 if __name__ == "__main__":
     # ── Device ────────────────────────────────────────────────────────────────
@@ -71,15 +67,14 @@ if __name__ == "__main__":
     port = 5000
 
     # The SIC Webserver must be running (run-webserver) before this line.
-    # WebserverConf tells it which HTML/CSS/JS to serve — pointing at the
-    # NarDialPy screen frontend bundled with the package.
+    # screen_webserver_conf() tells it to serve the NarDialPy screen frontend bundled
+    # with the package, and the assets folder that the dialog JSON refers to.
     # CORS is configured to allow the Pepper tablet to access the webserver, but
     # you may need to adjust the allowed origin IP address depending on your network setup.
     allowed_origin = f"http://{host_ip}:{port}"
     webserver = Webserver(
-        conf=WebserverConf(
-            templates_dir=str(_WEB_DIR / "templates"),
-            static_dir=str(_WEB_DIR / "static"),
+        conf=screen_webserver_conf(
+            assets_root=assets_root,
             port=port,
             cors_allowed_origins=[allowed_origin],
         )
@@ -90,7 +85,6 @@ if __name__ == "__main__":
         host_ip=host_ip,
         tablet=pepper.tablet,
         port=port,
-        assets_root=assets_root,
     )
 
     # ── Agent ──────────────────────────────────────────────────────────────────

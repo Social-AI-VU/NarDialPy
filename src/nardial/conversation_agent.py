@@ -261,8 +261,8 @@ class ConversationAgent:
         """
         Extract concise topic keywords from a list of raw user utterances.
 
-        This method uses GPT to condense free-form text into 1–2 keyword(s)
-        per input item. If GPT fails, a local heuristic fallback is used.
+        This method uses the LLM to condense free-form text into 1–2 keyword(s)
+        per input item. If the LLM fails, a local heuristic fallback is used.
 
         Parameters
         ----------
@@ -306,12 +306,12 @@ class ConversationAgent:
                 "Return ONLY a JSON array of unique keywords (strings), no explanations.\n"
                 f"INPUT: {json.dumps(raw_topics, ensure_ascii=False)}\nOUTPUT:"
             )
-            # Sent as the user prompt: OpenAIGPTProvider does not call the LLM without a user message.
+            # Sent as the user prompt: the LLM providers do not call the LLM without a message.
             text = await self.orchestrator.request_from_llm(user_prompt=prompt)
             # Some models put the list in a ```json code block.
             data = json.loads(re.sub(r"^```(?:json)?|```$", "", text.strip()))
             if not isinstance(data, list):
-                raise ValueError("GPT did not return a JSON list")
+                raise ValueError("The LLM did not return a JSON list")
             out, seen = [], set()
             for item in data:
                 if not isinstance(item, str):

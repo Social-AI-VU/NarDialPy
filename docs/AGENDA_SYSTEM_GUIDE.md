@@ -109,7 +109,7 @@ nlu = WrittenKeywordNLUProvider()
 
 # EchoLLMProvider just returns your last message back to you -- it exists
 # so ask_llm/llm_based dialogs are demoable with zero setup. Swap in
-# OpenAIGPTProvider(api_key=...) for real LLM responses; nothing else in
+# SICLLMProvider(conf=LLMConf(...)) for real LLM responses; nothing else in
 # this script needs to change.
 llm = EchoLLMProvider()
 ```

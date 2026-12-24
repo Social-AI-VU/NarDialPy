@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 
 from sic_framework.core.message_python2 import AudioMessage
@@ -8,6 +9,8 @@ from sic_framework.services.local_whisper_stt.local_whisper import (
 )
 
 from nardial.providers.nlu import NLUResult
+
+logger = logging.getLogger(__name__)
 
 
 class LocalWhisperNLUProvider:
@@ -60,7 +63,7 @@ class LocalWhisperNLUProvider:
             transcript = reply.transcript.strip() if reply and reply.transcript else ""
             return NLUResult(transcript=transcript, intent=None)
         except Exception as e:
-            print("LocalWhisper error:", e)
+            logger.error(f"LocalWhisper error: {e}")
             return NLUResult(transcript="", intent=None)
 
     def cancel(self) -> None:
@@ -76,4 +79,4 @@ class LocalWhisperNLUProvider:
                 message._previous_component_name = self._mic_name
                 self._whisper.send_message(message)
             except Exception as e:
-                print("LocalWhisper stop listening failed:", e)
+                logger.warning(f"LocalWhisper stop listening failed: {e}")

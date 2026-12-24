@@ -1,10 +1,13 @@
 import json
+import logging
 
 from sic_framework.services.google_tts.google_tts import GetSpeechRequest, Text2Speech, Text2SpeechConf
 
 from nardial.providers.device import DeviceAdapter
 from nardial.providers.tts import TTSProvider, _amplify_audio, _read_wav_bytes
 from nardial.providers.tts.cacher import TTSCacher
+
+logger = logging.getLogger(__name__)
 
 
 class GoogleTTSConf:
@@ -40,7 +43,7 @@ class GoogleTTSProvider(TTSProvider):
             ssml_gender=conf.google_tts_voice_gender,
         ))
         self._sample_rate = init_reply.sample_rate
-        print('Google TTS activated')
+        logger.info('Google TTS activated')
 
     @staticmethod
     def _validate_and_normalize_voice_settings(voice_settings):

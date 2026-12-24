@@ -4,8 +4,11 @@ Every event in a session gets a ``timestamp`` in local time, formatted as
 ``2026-05-06 15:47:04``. The log is saved after every event, so it is complete
 up to the moment an interaction is stopped.
 """
+import logging
 from datetime import datetime
 from typing import Any, Callable, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -47,7 +50,7 @@ class SessionHistory(list):
                 self._on_append(entry)
             except Exception as e:
                 # Never let a logging problem stop the interaction.
-                print(f"[WARN] Could not save session event: {e}")
+                logger.warning(f"Could not save session event: {e}")
 
     def extend(self, entries) -> None:
         for entry in entries:

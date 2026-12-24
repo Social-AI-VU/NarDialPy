@@ -4,12 +4,15 @@ from datetime import datetime
 import itertools
 import os
 import json
+import logging
 import re
 import tempfile
 import time
 
 from .user_model import UserModel
 from .session_log import now_timestamp
+
+logger = logging.getLogger(__name__)
 
 
 def _retry_while_locked(action, retry=True):
@@ -202,7 +205,7 @@ class ConversationState:
             self.restore_participant_state()
 
     def restore_participant_state(self) -> None:
-        print(f"[INFO] Using participant_id={self.participant_id}")
+        logger.info(f"Using participant_id={self.participant_id}")
         self.user_model.set_participant(self.participant_id)
 
         # Load continuity from Redis (default) or JSON file (opt-in).
@@ -561,8 +564,8 @@ class ConversationState:
                 continue
             if fallback != current:
                 self._fallback_paths[path] = fallback
-                print(f"[WARN] {path} is in use by another program. "
-                      f"Saving to '{fallback.name}' instead, until it is free.")
+                logger.warning(f"{path} is in use by another program. "
+                               f"Saving to '{fallback.name}' instead, until it is free.")
             return
         raise error
 
@@ -704,8 +707,8 @@ class ConversationState:
                 replace=True,
             )
 
-        print(f"[WARN] History truncated to {len(retained)} session(s) for "
-              f"participant_id={self.participant_id!r}; completed_dialogs={self.completed_dialogs}")
+        logger.warning(f"History truncated to {len(retained)} session(s) for "
+                       f"participant_id={self.participant_id!r}; completed_dialogs={self.completed_dialogs}")
 
     def find_incomplete_session(self) -> Optional[Session]:
         """Return the participant's last persisted session if it never ended.
@@ -759,4 +762,4 @@ class ConversationState:
             raise
 
         if announce:
-            print(f"[INFO] Saved conversation state to {path}")
+            logger.info(f"Saved conversation state to {path}")

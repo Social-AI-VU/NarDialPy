@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 
 from nardial.providers.device import DeviceAdapter
@@ -13,6 +14,8 @@ from nardial.providers.screen import ScreenProvider
 from nardial.providers.vad import VADProvider
 from nardial.interaction_orchestrator import InteractionOrchestrator, InteractionConfig
 from nardial.session_log import nlu_attempt
+
+logger = logging.getLogger(__name__)
 
 
 class ConversationAgent:
@@ -160,7 +163,7 @@ class ConversationAgent:
                                                 listen_type="ask_yesno", keywords=keywords,
                                                 listen_settings=listen_settings)
             if result.intent:
-                print(f'context: answer_yesno, recognized_intent: {result.intent}')
+                logger.info(f'context: answer_yesno, recognized_intent: {result.intent}')
                 if result.intent == INTENT_YESNO_YES:
                     return "yes"
                 elif result.intent == INTENT_YESNO_NO:
@@ -210,7 +213,7 @@ class ConversationAgent:
                 listen_type=listen_type, keywords=keywords, listen_settings=listen_settings,
             )
             if result.intent:
-                print(f'context: {context}, recognized_intent: {result.intent}')
+                logger.info(f'context: {context}, recognized_intent: {result.intent}')
             if result.transcript:
                 return result.transcript
             if result.interrupted:

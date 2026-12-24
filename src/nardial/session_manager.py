@@ -6,6 +6,7 @@ from datetime import datetime
 
 import numpy as np
 import asyncio
+import logging
 
 from nardial.agenda.items import AgendaContext, DialogRef, coerce_agenda_item
 from nardial.agenda.periodic import InsertProgress, PeriodicInsert
@@ -22,6 +23,8 @@ from nardial.session_log import TIMESTAMP_FORMAT, SessionHistory
 
 from nardial.authoring import load_dialog_registry, load_dialog_types
 from nardial.events import EventBus
+
+logger = logging.getLogger(__name__)
 
 
 class SessionManager:
@@ -74,7 +77,7 @@ class SessionManager:
             `participants/`, and SIC's Redis pub/sub connection is not affected.
         :param require_redis_datastore: When True, raise a RuntimeError here if the user model cannot be
             read from or saved to the Redis datastore, instead of continuing in memory. Needs a
-            `participant_id`. A failure later in the session only prints a warning.
+            `participant_id`. A failure later in the session only logs a warning.
         """
         if reset_history_from_session is not None and not persist_state:
             raise ValueError("reset_history_from_session changes the saved history, "
@@ -106,8 +109,8 @@ class SessionManager:
                                                     require_redis_datastore=require_redis_datastore)
 
         if self.reset_history_from_session is not None:
-            print(f"[WARN] Destructively resetting history for participant_id={participant_id!r} "
-                  f"from session {self.reset_history_from_session} onward. This cannot be undone.")
+            logger.warning(f"Destructively resetting history for participant_id={participant_id!r} "
+                           f"from session {self.reset_history_from_session} onward. This cannot be undone.")
             self.conversation_state.truncate_from_session(self.reset_history_from_session)
 
         if self.resume:
@@ -125,12 +128,12 @@ class SessionManager:
                 interrupted = self._interrupted_dialog_ids(self._resume_events)
                 self._resume_completed_ids = set(incomplete.dialog_ids or []) - interrupted
                 if interrupted:
-                    print(f"[INFO] Interrupted dialog(s) that may run again: {sorted(interrupted)}")
-                print(f"[INFO] Resuming incomplete session_id={self.session_id}; "
-                      f"{len(self._resume_completed_ids)} dialog(s) already completed: "
-                      f"{sorted(self._resume_completed_ids)}")
+                    logger.info(f"Interrupted dialog(s) that may run again: {sorted(interrupted)}")
+                logger.info(f"Resuming incomplete session_id={self.session_id}; "
+                            f"{len(self._resume_completed_ids)} dialog(s) already completed: "
+                            f"{sorted(self._resume_completed_ids)}")
             else:
-                print("[INFO] resume=True but no incomplete session was found; starting a fresh session.")
+                logger.info("resume=True but no incomplete session was found; starting a fresh session.")
                 self.session_id = self.start_session()
         else:
             self.session_id = self.start_session()
@@ -156,8 +159,8 @@ class SessionManager:
         """
         types, errors = load_dialog_types(path)
         if errors:
-            print("[ERROR] Failed to fully load dialog types:", errors)
-        print(f"[INFO] Loaded {len(types)} dialog types from {path}")
+            logger.error(f"Failed to fully load dialog types: {errors}")
+        logger.info(f"Loaded {len(types)} dialog types from {path}")
         return types
 
     @staticmethod
@@ -175,11 +178,11 @@ class SessionManager:
         try:
             registry, errors = load_dialog_registry(path)
             if errors:
-                print("[ERROR] Failed to fully load dialogs:", errors)
-            print(f"[INFO] Loaded {len(registry.by_id)} dialogs from {path}")
+                logger.error(f"Failed to fully load dialogs: {errors}")
+            logger.info(f"Loaded {len(registry.by_id)} dialogs from {path}")
             return registry
         except Exception as e:
-            print(f"[ERROR] Failed to load dialogs: {e}")
+            logger.error(f"Failed to load dialogs: {e}")
             return DialogRegistry()
 
     def start_session(self):
@@ -195,7 +198,7 @@ class SessionManager:
             participant_id=self.conversation_state.participant_id,
             run_id=run_id
         )
-        print(f"[INFO] Started session_id={session_id} run_id={run_id}")
+        logger.info(f"Started session_id={session_id} run_id={run_id}")
         return session_id
 
     def _current_session_number(self) -> int:
@@ -229,18 +232,18 @@ class SessionManager:
         """
         plan, errors = load_session_plan(self.session_plan_path)
         if errors:
-            print(f"[ERROR] Problems loading session plan {self.session_plan_path}:", errors)
+            logger.error(f"Problems loading session plan {self.session_plan_path}: {errors}")
         if plan is None:
             return None
 
         session_number = self._session_number()
         template = plan.get_template(session_number)
         if template is None:
-            print(f"[WARN] Session plan {plan.plan_id!r} has no templates; keeping the given session_agenda.")
+            logger.warning(f"Session plan {plan.plan_id!r} has no templates; keeping the given session_agenda.")
             return None
 
-        print(f"[INFO] Session plan {plan.plan_id!r}: using template for "
-              f"session_index={template.session_index} (session_number={session_number})")
+        logger.info(f"Session plan {plan.plan_id!r}: using template for "
+                    f"session_index={template.session_index} (session_number={session_number})")
         return template
 
     def _build_agenda_context(self) -> AgendaContext:
@@ -300,10 +303,8 @@ class SessionManager:
                         if hasattr(self.agent.orchestrator, "disconnect"):
                             self.agent.orchestrator.disconnect()
                     except Exception:
-                        # Swallow errors during shutdown but print for debug
-                        print("[WARN] Error while disconnecting orchestrator:", end=" ")
-                        import traceback
-                        traceback.print_exc()
+                        # Swallow errors during shutdown but log for debug
+                        logger.warning("Error while disconnecting orchestrator", exc_info=True)
             except Exception:
                 pass
 
@@ -336,7 +337,7 @@ class SessionManager:
         # fallback build_session_block() used to provide).
         agenda = self.session_agenda if self.session_agenda else list(self.registry.by_id.keys())
         if not self.session_agenda:
-            print("[INFO] Session agenda is empty, running all dialogs.")
+            logger.info("Session agenda is empty, running all dialogs.")
 
         # Every event is timestamped and saved to participants/<id>.json as it happens,
         # so the log is complete up to the moment the interaction is stopped.
@@ -394,9 +395,9 @@ class SessionManager:
                 resume_event["slot_dialogs"] = progress[start_index].count
                 resume_event["slot_seconds"] = round(progress[start_index].elapsed)
             session_history.append(resume_event)
-            print(f"[INFO] Resuming at agenda item {start_index}"
-                  + (f" ({progress[start_index].count} dialog(s), {progress[start_index].elapsed:.0f}s already done)"
-                     if start_index in progress else ""))
+            logger.info(f"Resuming at agenda item {start_index}"
+                        + (f" ({progress[start_index].count} dialog(s), {progress[start_index].elapsed:.0f}s already done)"
+                           if start_index in progress else ""))
         # Without a position to continue from, the agenda starts over and so do its inserts.
         insert_progress = self._agenda_insert_progress() if start_index in progress else {}
         for step in iter_agenda_steps(agenda, context, inserts=self.inserts, start_index=start_index,
@@ -422,7 +423,7 @@ class SessionManager:
             # before the stop may run again.
             if step.inserted_by is None and (not is_dialog_eligible(dialog, context)
                                              or dialog.dialog_id in self._resume_completed_ids):
-                print(f"[DEBUG] Skipped {dialog.dialog_id} (cannot run now)")
+                logger.debug(f"Skipped {dialog.dialog_id} (cannot run now)")
                 continue
 
             self.conversation_state.add_dialog_id(self.session_id, dialog.dialog_id)
@@ -450,7 +451,7 @@ class SessionManager:
                     self.registry
                 )
             except Exception as e:
-                print(f"[ERROR] Running dialog {dialog.dialog_id} failed: {e}")
+                logger.error(f"Running dialog {dialog.dialog_id} failed: {e}")
                 error = f"{type(e).__name__}: {e}"
 
             dialog_end = {
@@ -490,7 +491,7 @@ class SessionManager:
                 insert = (self._insert_progress(periodic, INSERTED_BY_SLOT, agenda_index=index)
                           if periodic is not None else None)
                 return index, {index: SlotProgress(count=count, elapsed=elapsed, insert=insert)}
-            print(f"[WARN] Logged agenda item {index} is not on this agenda; resuming from the start.")
+            logger.warning(f"Logged agenda item {index} is not on this agenda; resuming from the start.")
             return 0, {}
 
         last_fixed = None
@@ -678,7 +679,7 @@ class SessionManager:
         watchdog = []
 
         def force_exit(message):
-            print(f"[WARN] {message}", flush=True)
+            logger.warning(message)
             os._exit(1)
 
         def handler(signum, frame):
@@ -692,7 +693,7 @@ class SessionManager:
                 timer.daemon = True
                 timer.start()
                 watchdog.append(timer)
-            print("[INFO] Stopping... (press Ctrl+C again to end the program at once)", flush=True)
+            logger.info("Stopping... (press Ctrl+C again to end the program at once)")
             original = previous.get(signum)
             if callable(original):
                 original(signum, frame)
@@ -739,8 +740,8 @@ class SessionManager:
         try:
             result = await self.agent.extract_topics_with_llm(list(topics_of_interest))
             if self.print_session_history:
-                print(f"[DEBUG] Condensed topics: {result}")
+                logger.debug(f"Condensed topics: {result}")
             return result
         except Exception as e:
-            print(f"[WARN] Topic condensation failed: {e}")
+            logger.warning(f"Topic condensation failed: {e}")
             return topics_of_interest

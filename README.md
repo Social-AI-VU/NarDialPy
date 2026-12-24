@@ -84,7 +84,7 @@ pip install nardial
 | `dialogflow` | Google Dialogflow NLU | `pip install "nardial[dialogflow]"` |
 | `llm` | LLMs of OpenAI, Hugging Face, or your own server | `pip install "nardial[llm]"` |
 | `llm-anthropic` | The same, plus the Claude models of Anthropic | `pip install "nardial[llm-anthropic]"` |
-| `openai` | OpenAI GPT, for applications that use `OpenAIGPTProvider` | `pip install "nardial[openai]"` |
+| `openai` | Deprecated, use `llm`. For applications that use `OpenAIGPTProvider` | `pip install "nardial[openai]"` |
 | `all` | All of the above, except `llm-anthropic` | `pip install "nardial[all]"` |
 
 For robot devices, install the matching SIC device extra directly:
@@ -147,7 +147,7 @@ NarDialPy is built around a set of provider protocols. Each protocol defines a r
 | **NLU** | `DialogflowNLUProvider` | `nardial.providers.nlu.dialogflow`           | `nardial[dialogflow]` |
 | | `WrittenKeywordNLUProvider` | `nardial.providers.nlu.written_keyword`      | base (keyboard input) |
 | **LLM** | `SICLLMProvider` | `nardial.providers.llm.sic_llm`              | `nardial[llm]` + `run-llm` |
-| | `OpenAIGPTProvider` | `nardial.providers.llm.openai_gpt`           | `nardial[openai]` + `run-gpt`. For existing applications |
+| | `OpenAIGPTProvider` | `nardial.providers.llm.openai_gpt`           | `nardial[openai]` + `run-gpt`. Deprecated |
 | | `EchoLLMProvider` | `nardial.providers.llm.echo`                 | base (echoes user input) |
 | **Screen** | `ScreenProvider` / `SICScreenAdapter` / `PepperTabletScreenAdapter` | `nardial.providers.screen`                   | browser display via SIC webserver |
 | **Vector store** | `RedisVectorStoreProvider` | `nardial.providers.vector_store.redis_store` | base + running Redis |
@@ -254,7 +254,11 @@ llm = SICLLMProvider(conf=conf, timeout=20)
 
 The [SIC documentation](https://social-ai-vu.github.io/social-interaction-cloud/api/llm.html) has all providers and settings.
 
-`OpenAIGPTProvider` still works for existing applications, with `nardial[openai]` and `run-gpt`.
+`OpenAIGPTProvider` is deprecated. It still works, with `nardial[openai]` and `run-gpt`, but SIC 3.0 will remove the GPT service that it uses. To replace it:
+
+1. Install `nardial[llm]` instead of `nardial[openai]`.
+2. Start `run-llm` instead of `run-gpt`.
+3. Replace `OpenAIGPTProvider(timeout=20)` with `SICLLMProvider(conf=conf, timeout=20)`, with the OpenAI `conf` above. The model and its settings stay the same.
 
 ---
 

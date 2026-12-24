@@ -33,7 +33,7 @@ elevenlabs = ["social-interaction-cloud[elevenlabs-tts]"]
 dialogflow = ["social-interaction-cloud[dialogflow]"]
 llm = ["social-interaction-cloud[llm]"]
 llm-anthropic = ["social-interaction-cloud[llm-anthropic]"]
-# For OpenAIGPTProvider, which existing applications use.
+# Deprecated, for OpenAIGPTProvider.
 openai = ["social-interaction-cloud[openai-gpt]"]
 webserver  = ["social-interaction-cloud[webserver]"]
 # Voice activity detection for vad_endpointing; pulls in torch, so not part of "all".

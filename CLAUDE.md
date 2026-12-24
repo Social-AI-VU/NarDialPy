@@ -59,21 +59,21 @@ JSON dialog files
   -> MiniDialog.run() -> move dispatch handlers
   -> ConversationAgent convenience API            (src/nardial/conversation_agent.py)
   -> InteractionOrchestrator                      (src/nardial/interaction_orchestrator.py)
-  -> providers: device, TTS, NLU, LLM, vector store, screen  (src/nardial/providers/**)
+  -> providers: device, TTS, NLU, LLM, vector store, screen, VAD  (src/nardial/providers/**)
   -> ConversationState persistence                 (src/nardial/conversation_state.py)
 ```
 
-Key design point: dialog JSON moves are **not** parsed into move objects at load time — they stay as plain dicts on `MiniDialog.moves`. Individual move handlers convert a move dict via `MoveX.from_dict()` (from `moves.py`) only when they need typed access. The dispatcher is `MiniDialog._dispatch_move()`, which reads `move["type"]` and calls a handler like `handle_move_say()`, `handle_move_ask_open()`, `handle_move_show_image()`.
+Key design point: dialog JSON moves are **not** parsed into move objects at load time — they stay as plain dicts on `MiniDialog.moves`. Individual move handlers convert a move dict via `MoveX.from_dict()` (from `moves.py`) only when they need typed access. Moves run through `MiniDialog._dispatch_move()`, which calls `_dispatch_move_type()` to read `move["type"]` and call a handler like `handle_move_say()`, `handle_move_ask_open()`, `handle_move_show_image()`.
 
-Four dialog types (`functional`, `chitchat`, `narrative`, `llm_based`) map to runtime classes `FunctionalDialog`, `ChitchatDialog`, `NarrativeDialog`, `LLMDialog`, each requiring type-specific fields (`functional_type`; `topics`; `thread`/`position`; `prompt`).
+Four dialog types (`functional`, `chitchat`, `narrative`, `llm_based`) map to runtime classes `FunctionalDialog`, `ChitchatDialog`, `NarrativeDialog`, `LLMDialog`, each with type-specific fields (`functional_type`; `topics`, optional; `thread`/`position`; `prompt`).
 
 Dialog types are looked up in a registry (`src/nardial/dialog_types.py`, `@register_dialog_type`); each class owns its type-specific JSON via `validate_doc()`/`from_doc()`/`to_doc()`, and `DialogFactory` only handles shared fields. Custom types are subclasses, registered in Python or declared in JSON with a `define_type` doc (`DialogTypeFactory` in `authoring/factory.py`). Type definitions live in separate files from dialogs and are loaded first via `load_dialog_types()` / `SessionManager(dialog_types_path=...)`; `load_dialogs()` rejects `define_type` docs. Eligibility rules are likewise registered by name (`register_rule`/`build_rule` in `eligibility.py`) so JSON can reference them.
 
-Dialog eligibility is a composable `EligibilityPolicy` of `EligibilityRule`s (`src/nardial/eligibility.py`), evaluated by the free function `is_dialog_eligible(dialog, context, policy=None)` against an `AgendaContext`/`EligibilityContext`. Each dialog class declares its own default rules via `DEFAULT_ELIGIBILITY` (see `mini_dialogs.py`), gating on: not already completed (except functional dialogs, which skip this), all `dependencies` completed, all `variable_dependencies` present in the user model, and — for narrative dialogs — all earlier `position`s in the same `thread` completed. A session agenda is a list of dialog ids / agenda item dicts / `AgendaItem` instances (`src/nardial/agenda/items.py`: `DialogRef`, `NarrativeSlot`, `ChitchatSlot`, `FunctionalSlot`, `LLMDialogRef`); `resolve_agenda()` walks it yielding dialogs, and `SessionManager.run_async()` re-checks `is_dialog_eligible()` as a final safety-net gate before running each one. The same mutable `session_history`, `topics_of_interest`, and `user_model` objects are threaded through every dialog in a session, so moves in one dialog affect later eligibility/personalization/persistence.
+Dialog eligibility is a composable `EligibilityPolicy` of `EligibilityRule`s (`src/nardial/eligibility.py`), evaluated by the free function `is_dialog_eligible(dialog, context, policy=None)` against an `AgendaContext`/`EligibilityContext`. Each dialog class declares its own default rules via `DEFAULT_ELIGIBILITY` (see `mini_dialogs.py`). All types require their `dependencies` to be completed. All types except functional also require that the dialog is not already completed and that all required `variable_dependencies` are present in the user model. Narrative dialogs also require all earlier `position`s in the same `thread` to be completed. A session agenda is a list of dialog ids / agenda item dicts / `AgendaItem` instances (`src/nardial/agenda/items.py`: `DialogRef`, `NarrativeSlot`, `ChitchatSlot`, `FunctionalSlot`, `LLMDialogRef`). `SessionManager.run_async()` walks it with `iter_agenda_steps()` (`resolve_agenda()` is a wrapper that yields only the dialogs) and re-checks `is_dialog_eligible()` as a final safety-net gate before running each dialog, except periodic inserts, whose eligibility was just checked. The same mutable `session_history`, `topics_of_interest`, and `user_model` objects are threaded through every dialog in a session, so moves in one dialog affect later eligibility/personalization/persistence.
 
 ### Providers are swappable protocol implementations
 
-Each provider role (`device`, `tts`, `nlu`, `llm`, `vector_store`, `screen`) has a protocol defined in `src/nardial/providers/<role>/__init__.py`, with one or more concrete adapters beside it (e.g. `DesktopAdapter`/`PepperAdapter`/`NaoAdapter`/`AlphaminiAdapter` for device; `GoogleTTSProvider`/`ElevenLabsTTSProvider`/`NaoqiTTSProvider`/`NullTTSProvider` for TTS). `ConversationAgent` and `InteractionOrchestrator` should only depend on protocol methods, never on a specific implementation — this is what lets the same dialog JSON run unmodified on desktop vs. Pepper, or Google TTS vs. ElevenLabs. New move/dialog code should go through `ConversationAgent`/`InteractionOrchestrator`, not import a concrete provider directly.
+Each provider role (`device`, `tts`, `nlu`, `llm`, `vector_store`, `screen`, `vad`) has a protocol defined in `src/nardial/providers/<role>/__init__.py`, with one or more concrete adapters beside it (e.g. `DesktopAdapter`/`PepperAdapter`/`NaoAdapter`/`AlphaminiAdapter` for device; `GoogleTTSProvider`/`ElevenLabsTTSProvider`/`NaoqiTTSProvider`/`NullTTSProvider` for TTS). `ConversationAgent` and `InteractionOrchestrator` should only depend on protocol methods, never on a specific implementation — this is what lets the same dialog JSON run unmodified on desktop vs. Pepper, or Google TTS vs. ElevenLabs. New move/dialog code should go through `ConversationAgent`/`InteractionOrchestrator`, not import a concrete provider directly.
 
 ### Screen/web input uses an EventBus
 
@@ -83,8 +83,8 @@ Each provider role (`device`, `tts`, `nlu`, `llm`, `vector_store`, `screen`) has
 
 1. Add the move type constant / typed helper class in `moves.py`.
 2. Add it to `ALLOWED_MOVE_TYPES` in `authoring/factory.py` and extend `MoveFactory.validate()`.
-3. Add a branch in `MiniDialog._dispatch_move()` and implement `handle_move_<name>()` in `mini_dialogs.py`.
-4. Update README.md's move-type table, and add tests worth keeping (see "Which tests to commit").
+3. Add a branch in `MiniDialog._dispatch_move_type()` and implement `handle_move_<name>()` in `mini_dialogs.py`.
+4. Add a section for the move under "Move Types" in README.md, and add tests worth keeping (see "Which tests to commit").
 
 ### Adding a new provider
 

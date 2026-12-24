@@ -15,7 +15,7 @@ From the repository root:
 -------------------------
 You MUST create the following files:
 
-- Dialogflow / Google credentials: conf/dialogflow/google_keyfile.json
+- Dialogflow / Google credentials: conf/google/google_keyfile.json
 - OpenAI API key: conf/.env
 Example `.env` file:
     OPENAI_API_KEY="your key"

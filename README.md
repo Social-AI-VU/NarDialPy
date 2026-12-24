@@ -97,7 +97,7 @@ Pepper and NAO are included in the base SIC package.
 ### 5. Configure Credentials
  * Create a `conf` folder at the root of your project.
  * Create a Google cloud project (for Dialogflow and google-tts services) and save the generated keyfile to `conf/google/google_keyfile.json`. Instructions [here](https://socialrobotics.atlassian.net/wiki/spaces/CBSR/pages/2205155343/Getting+a+google+dialogflow+key).
- * Create an OpenAI account, and generate an [API key](https://developers.openai.com/api/docs/quickstart) and save it to `conf/openai/.openai_env` with the following content:
+ * Create an OpenAI account, and generate an [API key](https://developers.openai.com/api/docs/quickstart) and save it to `conf/.env` with the following content:
 ```bash
 OPENAI_API_KEY="your key"
 ```

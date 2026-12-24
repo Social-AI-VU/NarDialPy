@@ -43,6 +43,11 @@ There is no configured linter/formatter (no ruff/black/flake8 config in `pyproje
 
 CI (`.github/workflows/publish.yml`) runs all tests, including the slow ones, on release and only then builds/publishes to PyPI on tagged releases (`vX.Y.Z`).
 
+## Way of working
+
+- **Use worktrees.** Do each feature or fix in its own git worktree under `.claude/worktrees/`, on a branch from `origin/main`, and leave the main checkout alone. The virtual environment's `nardial` points to the main checkout, so set `PYTHONPATH=src` when running tests or scripts in a worktree; otherwise they silently run the main checkout's code. Gitignored files such as `conf/` are only in the main checkout.
+- **Make live testing easy.** When a change depends on a robot, microphone or live service, write a script for it and give short, step-by-step instructions: what to start, what to run, what to do, and what a good result looks like. The script should check what it can by itself. `examples/live_test_turn_taking.py` is an example.
+
 ## Architecture
 
 Full details: `docs/DEVELOPER_README.md` (read this before making runtime/architecture changes — it documents the eligibility rules, event bus, and extension points in depth). The README's "Defining Dialogs in JSON" section is the authoritative reference for dialog/move JSON schema.

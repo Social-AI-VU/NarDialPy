@@ -23,7 +23,7 @@ maintainers = [
 ]
 
 dependencies = [
-  "social-interaction-cloud>=2.5.0",
+  "social-interaction-cloud>=2.5.1",
   "pynput>=1.7",
 ]
 
@@ -31,11 +31,14 @@ dependencies = [
 google-tts = ["social-interaction-cloud[google-tts]"]
 elevenlabs = ["social-interaction-cloud[elevenlabs-tts]"]
 dialogflow = ["social-interaction-cloud[dialogflow]"]
+llm = ["social-interaction-cloud[llm]"]
+llm-anthropic = ["social-interaction-cloud[llm-anthropic]"]
+# For OpenAIGPTProvider, which existing applications use.
 openai = ["social-interaction-cloud[openai-gpt]"]
 webserver  = ["social-interaction-cloud[webserver]"]
 # Voice activity detection for vad_endpointing; pulls in torch, so not part of "all".
 vad = ["social-interaction-cloud[voice-detection]"]
-all = ["nardial[google-tts,elevenlabs,dialogflow,openai,webserver]"]
+all = ["nardial[google-tts,elevenlabs,dialogflow,llm,openai,webserver]"]
 dev = ["pytest", "pytest-asyncio"]
 
 [tool.pytest.ini_options]

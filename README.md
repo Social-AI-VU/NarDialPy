@@ -473,7 +473,15 @@ These `SessionManager` options are on by default:
 | `print_session_history` | The session history and topics of interest are not printed at the end of the session |
 | `use_redis_datastore` | The user model is kept in memory, without connecting to SIC's Redis datastore component. The session log is still written |
 
-The two datastore-related options do not affect the Redis server that SIC itself needs to run. To keep transcripts out of the files, combine `persist_state=False` with `InteractionConfig(log_to_file=False)`:
+By default, a session continues in memory when the Redis datastore is not available, with a warning. For a study where variables must be saved, set `require_redis_datastore=True` (off by default, needs a `participant_id`). `SessionManager` then raises a `RuntimeError` at the start if the user model cannot be read or saved, before the conversation begins:
+
+```python
+manager = SessionManager(agent=agent, ..., participant_id="P01", require_redis_datastore=True)
+```
+
+If saving fails later in the session, a warning names the variables that were not saved. The session continues, and they are saved again with the next variable or at the end of the session.
+
+`persist_state` and `use_redis_datastore` do not affect the Redis server that SIC itself needs to run. To keep transcripts out of the files, combine `persist_state=False` with `InteractionConfig(log_to_file=False)`:
 
 ```python
 agent = ConversationAgent(..., int_config=InteractionConfig(log_to_file=False))

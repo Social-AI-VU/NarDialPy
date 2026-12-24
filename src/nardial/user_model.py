@@ -16,7 +16,9 @@ try:
         RedisDatastore,
     )
     _HAS_REDIS_DS = True
-except Exception:
+    _import_error = None
+except Exception as e:
+    _import_error = e
     SetScopedKeyValuesRequest = None
     GetScopedRecordRequest = None
     DeleteScopedKeyValuesRequest = None
@@ -31,6 +33,10 @@ except Exception:
 # connection timeout (30 s when the datastore component is not running) again.
 _datastore_failed = False
 
+# Seconds to wait for the datastore's reply. SIC's datastore component sends no reply when Redis
+# reports an error, so every failed read or write takes this long.
+_REQUEST_TIMEOUT = 5.0
+
 # Reserved keys used internally to persist continuity data alongside regular user-model values.
 _KEY_COMPLETED_DIALOGS = "_completed_dialogs"
 _KEY_TOPICS_OF_INTEREST = "_topics_of_interest"
@@ -43,59 +49,96 @@ class UserModel:
     It keeps a small in-memory cache (snapshot) to retain compatibility with code expecting a mapping.
 
     Behavior:
-    - If the SIC Redis client is available, connect to the default RedisDatastore, unless
-      ``use_redis_datastore`` is False or connecting already failed in this process.
-    - If no datastore can be used, remain in pure in-memory mode.
+    - Connect to the default RedisDatastore, unless ``use_redis_datastore`` is False or connecting
+      already failed in this process.
+    - If no datastore can be used, print a warning and keep everything in memory. With
+      ``require_redis_datastore`` raise a RuntimeError instead, also when the participant's data
+      cannot be read or saved at the start.
+    - A read or write that fails later prints a warning. Values that could not be saved stay in
+      memory and are sent again with the next write.
     """
 
-    def __init__(self, *, participant_id: Optional[str] = None, use_redis_datastore: bool = True):
-        global _datastore_failed
+    def __init__(self, *, participant_id: Optional[str] = None, use_redis_datastore: bool = True,
+                 require_redis_datastore: bool = False):
         self._cache: Dict[str, Any] = {}
         self._pid = participant_id
         self._datastore = None
+        # Values the datastore does not have yet, because writing them failed.
+        self._unsaved: Dict[str, Any] = {}
+        # True after a failed request, until a write succeeds. Reads then only use the cache, so the
+        # conversation does not wait for the timeout at every variable lookup.
+        self._failing = False
+        # Whether the participant's first read succeeded; None before it (see save_continuity()).
+        self._first_read_ok: Optional[bool] = None
 
-        # Attempt to create a default RedisDatastore.
-        if use_redis_datastore and not _datastore_failed and _HAS_REDIS_DS and RedisDatastoreConf and RedisDatastore:
-            try:
-                conf = RedisDatastoreConf(
-                    host="127.0.0.1",
-                    port=6379,
-                    password="changemeplease",
-                    namespace="usermodel",
-                    version="v1",
-                    developer_id=0,
-                )
-                self._datastore = RedisDatastore(conf=conf)
-            except Exception as e:
-                # If any error occurs, fall back to in-memory only.
-                self._datastore = None
-                _datastore_failed = True
-                print(f"[WARN] No Redis datastore, so the user model is only kept in memory. "
-                      f"Not trying again until the program restarts. ({e})")
+        if require_redis_datastore and not use_redis_datastore:
+            raise ValueError("require_redis_datastore=True cannot be combined with use_redis_datastore=False")
+        if use_redis_datastore:
+            self._connect(required=require_redis_datastore)
+        if require_redis_datastore and self._pid:
+            self._check_datastore()
+
+    def _connect(self, required: bool) -> None:
+        """Connect to the default RedisDatastore. If that fails, raise when ``required``, else warn."""
+        global _datastore_failed
+        if _datastore_failed and not required:
+            return
+        try:
+            if not _HAS_REDIS_DS:
+                raise RuntimeError(f"SIC's Redis datastore could not be imported: {_import_error}")
+            conf = RedisDatastoreConf(
+                host="127.0.0.1",
+                port=6379,
+                password="changemeplease",
+                namespace="usermodel",
+                version="v1",
+                developer_id=0,
+            )
+            self._datastore = RedisDatastore(conf=conf)
+            _datastore_failed = False
+        except Exception as e:
+            _datastore_failed = True
+            if required:
+                raise RuntimeError(f"The Redis datastore is required but not available: {e}") from e
+            print(f"[WARN] No Redis datastore, so the user model is only kept in memory. "
+                  f"Not trying again until the program restarts. ({e})")
+
+    def _check_datastore(self) -> None:
+        """Raise a RuntimeError unless the participant's data can be read from and saved to the datastore."""
+        self._ensure_loaded()
+        if not self._failing:
+            self[_KEY_LAST_UPDATED] = datetime.now(timezone.utc).isoformat()
+        if self._failing:
+            raise RuntimeError("The Redis datastore is required, but the user model could not be read or saved "
+                               "(see the warning above).")
 
     def set_participant(self, participant_id: Optional[str]):
+        if participant_id != self._pid:
+            self._unsaved = {}
+            self._failing = False
+            self._first_read_ok = None
         self._pid = participant_id
-        if self._datastore and self._pid:
-            try:
-                self._ensure_loaded()
-            except Exception:
-                pass
+        self._ensure_loaded()
+
+    def _request(self, request) -> Any:
+        return self._datastore.request(request, timeout=_REQUEST_TIMEOUT)
 
     def _ensure_loaded(self) -> None:
         # If we have a datastore and a participant id, try to load the full user model from Redis.
-        if not self._datastore or not self._pid or not GetScopedRecordRequest:
+        if not self._datastore or not self._pid or self._failing:
             return
         try:
-            resp = self._datastore.request(GetScopedRecordRequest(scope_id=self._pid))
-            keyvalues = getattr(resp, "keyvalues", None)
-            if isinstance(keyvalues, dict):
-                self._cache = {
-                    k: self._decode_value(v)
-                    for k, v in keyvalues.items()
-                }
-        except Exception:
-            # On any failure, silently keep the current cache (fallback behavior)
-            return
+            keyvalues = self._request(GetScopedRecordRequest(scope_id=self._pid)).keyvalues
+            self._cache = {k: self._decode_value(v) for k, v in keyvalues.items()}
+            self._cache.update(self._unsaved)
+            if self._first_read_ok is None:
+                self._first_read_ok = True
+        except Exception as e:
+            self._failing = True
+            if self._first_read_ok is None:
+                self._first_read_ok = False
+            print(f"[WARN] Could not read the user model from the Redis datastore; "
+                  f"continuing with the values in memory. ({e})")
 
     @staticmethod
     def _encode_value(value: Any) -> Any:
@@ -103,11 +146,9 @@ class UserModel:
         Redis hash fields accept scalar values.
         Encode complex Python values as tagged JSON strings.
         """
-        if isinstance(value, (str, int, float)) or value is None:
+        # bool is a subclass of int, but Redis does not accept it (nor None).
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
             return value
-        if isinstance(value, bool):
-            # bool is a subclass of int; keep string form explicit.
-            return "true" if value else "false"
         try:
             return "__json__:" + json.dumps(value, ensure_ascii=False)
         except Exception:
@@ -147,8 +188,25 @@ class UserModel:
         """Persist the topics of interest for this participant."""
         self[_KEY_TOPICS_OF_INTEREST] = list(topics)
 
-    def save_continuity(self, completed_dialogs: List[str], topics_of_interest: List[str]) -> None:
-        """Persist all continuity fields (completed_dialogs, topics, metadata) in one write."""
+    def save_continuity(self, completed_dialogs: List[str], topics_of_interest: List[str],
+                        replace: bool = False) -> None:
+        """Persist all continuity fields (completed_dialogs, topics, metadata) in one write.
+
+        When the participant's first read failed, the given lists lack what earlier sessions stored.
+        The stored lists are then read again and added to, or left as they are if that fails too.
+        ``replace=True`` always overwrites them.
+        """
+        if self._datastore and self._pid and not self._first_read_ok and not replace:
+            self._failing = False  # try reading again
+            self._ensure_loaded()
+            if self._failing:
+                print("[WARN] Completed dialogs and topics of interest are not saved to the Redis datastore, "
+                      "because the ones from earlier sessions could not be read and would be overwritten.")
+                return
+            completed_dialogs = list(dict.fromkeys(
+                [*(self._cache.get(_KEY_COMPLETED_DIALOGS) or []), *completed_dialogs]))
+            topics_of_interest = list(dict.fromkeys(
+                [*(self._cache.get(_KEY_TOPICS_OF_INTEREST) or []), *topics_of_interest]))
         self.update({
             _KEY_COMPLETED_DIALOGS: list(completed_dialogs),
             _KEY_TOPICS_OF_INTEREST: list(topics_of_interest),
@@ -170,35 +228,30 @@ class UserModel:
             return default
 
     def __setitem__(self, key: str, value: Any) -> None:
-        # write-through to datastore when available, otherwise update local cache
-        if self._datastore and self._pid and SetScopedKeyValuesRequest:
-            try:
-                kv = {key: self._encode_value(value)}
-                self._datastore.request(SetScopedKeyValuesRequest(scope_id=self._pid, keyvalues=kv))
-                # On success or failure, update cache as best-effort
-                self._cache[key] = value
-            except Exception:
-                self._cache[key] = value
-        else:
-            self._cache[key] = value
+        self.update({key: value})
 
     def update(self, mapping: Optional[Dict[str, Any]] = None, **kwargs) -> None:
         items = dict(mapping or {})
         items.update(kwargs)
         if not items:
             return
-        if self._datastore and self._pid and SetScopedKeyValuesRequest:
-            try:
-                encoded_items = {
-                    k: self._encode_value(v)
-                    for k, v in items.items()
-                }
-                self._datastore.request(SetScopedKeyValuesRequest(scope_id=self._pid, keyvalues=encoded_items))
-                self._cache.update(items)
-            except Exception:
-                self._cache.update(items)
-        else:
-            self._cache.update(items)
+        self._cache.update(items)
+        if not self._datastore or not self._pid:
+            return
+        # Write through to the datastore, together with what could not be saved before.
+        self._unsaved.update(items)
+        encoded_items = {k: self._encode_value(v) for k, v in self._unsaved.items()}
+        try:
+            self._request(SetScopedKeyValuesRequest(scope_id=self._pid, keyvalues=encoded_items))
+        except Exception as e:
+            self._failing = True
+            print(f"[WARN] Could not save to the Redis datastore: {', '.join(map(str, self._unsaved))}. "
+                  f"Only kept in memory until a next save succeeds. ({e})")
+            return
+        if self._failing:
+            print("[INFO] The Redis datastore works again; the values that were not saved are saved now.")
+        self._unsaved = {}
+        self._failing = False
 
     def keys(self):
         self._ensure_loaded()
@@ -213,25 +266,24 @@ class UserModel:
         return dict(self._cache)
 
     def __delitem__(self, key: str) -> None:
-        if self._datastore and self._pid and DeleteScopedKeyValuesRequest:
+        self._cache.pop(key, None)
+        self._unsaved.pop(key, None)
+        if self._datastore and self._pid:
             try:
-                self._datastore.request(DeleteScopedKeyValuesRequest(scope_id=self._pid, keys=[key]))
-                self._cache.pop(key, None)
-            except Exception:
-                self._cache.pop(key, None)
-        else:
-            self._cache.pop(key, None)
+                self._request(DeleteScopedKeyValuesRequest(scope_id=self._pid, keys=[key]))
+            except Exception as e:
+                print(f"[WARN] Could not delete {key} from the Redis datastore. ({e})")
 
     def clear_remote(self) -> None:
         # Delete the entire user from datastore if available
-        if self._datastore and self._pid and DeleteScopedRecordRequest:
+        if self._datastore and self._pid:
             try:
-                self._datastore.request(DeleteScopedRecordRequest(scope_id=self._pid))
-                self._cache.clear()
-            except Exception:
-                pass
-        else:
-            self._cache.clear()
+                self._request(DeleteScopedRecordRequest(scope_id=self._pid))
+            except Exception as e:
+                print(f"[WARN] Could not delete the user model from the Redis datastore. ({e})")
+                return
+        self._cache.clear()
+        self._unsaved.clear()
 
     def __iter__(self):
         self._ensure_loaded()

@@ -90,4 +90,4 @@ Implement the role's protocol from `src/nardial/providers/<role>/__init__.py`, k
 
 ## Credentials / local services
 
-Credentials live under `conf/` (`conf/google/google_keyfile.json`, `conf/openai/.openai_env`) and are gitignored — never commit them. Some demos/integration paths expect Redis (`conf/redis/redis-server.exe conf/redis/redis.conf`) and SIC services (`run-dialogflow`, `run-google-tts`, `run-gpt`) running locally; unit tests under `tests/` do not need any of this (see conftest stubbing above).
+Credentials live under `conf/` (`conf/google/google_keyfile.json`, `conf/.env`) and are gitignored — never commit them. Some demos/integration paths expect Redis (`conf/redis/redis-server.exe conf/redis/redis.conf`) and SIC services (`run-dialogflow`, `run-google-tts`, `run-gpt`) running locally; unit tests under `tests/` do not need any of this (see conftest stubbing above).

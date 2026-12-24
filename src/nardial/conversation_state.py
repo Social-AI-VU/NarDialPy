@@ -135,6 +135,7 @@ class ConversationState:
             use_json_file: bool = False,
             persist_state: bool = True,
             use_redis_datastore: bool = True,
+            require_redis_datastore: bool = False,
     ) -> None:
         """
         Initialize the conversation state manager.
@@ -155,7 +156,17 @@ class ConversationState:
         use_redis_datastore : bool, optional
             If False, the user model is kept in memory and SIC's Redis datastore component is not
             used. SIC's Redis pub/sub connection is not affected.
+        require_redis_datastore : bool, optional
+            If True, raise a RuntimeError when the user model cannot be read from or saved to the
+            Redis datastore at the start, instead of continuing in memory.
         """
+        if require_redis_datastore:
+            if not persist_state or not use_redis_datastore:
+                raise ValueError("require_redis_datastore=True cannot be combined with "
+                                 "persist_state=False or use_redis_datastore=False")
+            if participant_id is None:
+                raise ValueError("require_redis_datastore=True needs a participant_id: "
+                                 "without one, nothing is saved to the Redis datastore")
         self.participant_id = participant_id
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
         self.use_json_file = use_json_file
@@ -184,7 +195,8 @@ class ConversationState:
         # The datastore component stores the user model beyond this session, so persist_state=False
         # leaves it out. SIC's own Redis connection (pub/sub) is separate and stays in use.
         self.user_model = UserModel(participant_id=self.participant_id,
-                                    use_redis_datastore=use_redis_datastore and persist_state)
+                                    use_redis_datastore=use_redis_datastore and persist_state,
+                                    require_redis_datastore=require_redis_datastore)
 
         if self.participant_id is not None:
             self.restore_participant_state()
@@ -689,6 +701,7 @@ class ConversationState:
             self.user_model.save_continuity(
                 completed_dialogs=list(self.completed_dialogs),
                 topics_of_interest=list(self.topics_of_interest),
+                replace=True,
             )
 
         print(f"[WARN] History truncated to {len(retained)} session(s) for "

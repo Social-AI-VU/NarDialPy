@@ -135,7 +135,7 @@ def test_truncate_from_session_calls_save_continuity(tmp_path, monkeypatch):
 
     fresh.truncate_from_session(2)
 
-    spy.assert_called_once_with(completed_dialogs=["d1", "d2"], topics_of_interest=["music"])
+    spy.assert_called_once_with(completed_dialogs=["d1", "d2"], topics_of_interest=["music"], replace=True)
 
 
 def test_find_incomplete_session_returns_none_with_no_history(tmp_path):

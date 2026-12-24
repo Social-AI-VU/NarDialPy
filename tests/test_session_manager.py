@@ -1,6 +1,8 @@
 import json
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from nardial.agenda.session_plan import SessionPlan, SessionTemplate
 from nardial.controls import SessionControl
 from nardial.conversation_state import ConversationState, session_completed
@@ -710,3 +712,13 @@ def test_persist_state_off_stores_nothing(tmp_path, monkeypatch, make_mock_agent
     assert list(workdir.iterdir()) == []
     datastore.assert_not_called()
     assert manager.conversation_state.completed_dialogs == ["greeting_1"]
+
+
+def test_require_redis_datastore_stops_at_the_start(tmp_path, monkeypatch, make_mock_agent):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("nardial.user_model._datastore_failed", False)
+    dialog_path = write_dialog_json(tmp_path, [GREETING_DOC])
+
+    with pytest.raises(RuntimeError, match="required"):
+        SessionManager(session_agenda=["greeting_1"], agent=make_mock_agent(), dialog_json_path=dialog_path,
+                       participant_id="p1", require_redis_datastore=True)

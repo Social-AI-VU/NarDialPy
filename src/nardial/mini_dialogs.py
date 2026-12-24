@@ -2,6 +2,7 @@ from typing import Any, Optional, List, cast
 import re
 from time import monotonic
 import asyncio
+import logging
 import random
 
 from nardial.dialog_types import register_dialog_type
@@ -23,6 +24,8 @@ from enum import Enum
 from nardial.providers import Message
 from nardial.providers.nlu import NLUResult
 from nardial.session_log import now_timestamp, nlu_attempt
+
+logger = logging.getLogger(__name__)
 
 
 class DialogType(Enum):
@@ -131,17 +134,17 @@ class MiniDialog:
                     else:
                         func(args)
                 except Exception as e:
-                    print(f"[ERROR] Could not execute {func_name}: {e}")
+                    logger.error(f"Could not execute {func_name}: {e}")
                     if prerequisite.get('skip_dialog'):
-                        print(f"[INFO]: Skipped dialog {self.dialog_id}")
+                        logger.info(f"Skipped dialog {self.dialog_id}")
                         return False
             elif prerequisite.get('set_variable'):
                 try:
                     self.user_model.update(prerequisite.get('set_variable'))
                 except Exception as e:
-                    print(f"[ERROR] Could not set variable {prerequisite.get('set_variable')}: {e}")
+                    logger.error(f"Could not set variable {prerequisite.get('set_variable')}: {e}")
                     if prerequisite.get('skip_dialog'):
-                        print(f"[INFO]: Skipped dialog {self.dialog_id}")
+                        logger.info(f"Skipped dialog {self.dialog_id}")
                         return False
         return True
 
@@ -516,7 +519,7 @@ class MiniDialog:
         self._record_question(MOVE_ASK_YESNO, text)
         answer = await self.conversation_agent.ask_yesno(text, **kwargs)
         self._record_answer(MOVE_ANSWER_YESNO, answer)
-        print(f"User answered: {answer}")
+        logger.info(f"User answered: {answer}")
 
         # store answer and interest if configured
         self._store_set_variable(move, answer)
@@ -542,14 +545,14 @@ class MiniDialog:
             kwargs['listen_settings'] = move.listen_settings
         self._record_question(MOVE_ASK_OPEN, text)
         answer = await self.conversation_agent.ask_open(text, context=move.context, **kwargs)
-        print(f"User answered: {answer}")
+        logger.info(f"User answered: {answer}")
 
         # An entity found by the NLU provider (e.g. Dialogflow) is stored instead of the answer
         nlu_result = getattr(self.conversation_agent, "last_nlu_result", None)
         entity = nlu_result.entity if isinstance(nlu_result, NLUResult) else None
         logged_answer = answer
         if entity and move.set_variable:
-            print(f"Found entity: {entity}")
+            logger.info(f"Found entity: {entity}")
             self.user_model[move.set_variable] = entity
 
         # Optionally clean the answer with the LLM before storing it
@@ -590,7 +593,7 @@ class MiniDialog:
         self._record_question(MOVE_ASK_OPTIONS, text, options=move.options)
         answer = await self.conversation_agent.ask_options(text, move.options, **kwargs)
         self._record_answer(MOVE_ANSWER_OPTIONS, answer)
-        print(f"User answered: {answer}")
+        logger.info(f"User answered: {answer}")
 
         # store answer if configured
         self._store_set_variable(move, answer)

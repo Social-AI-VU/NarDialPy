@@ -1,6 +1,7 @@
 import asyncio
 import functools
 import json
+import logging
 import queue
 import wave
 from os.path import exists
@@ -14,6 +15,7 @@ from sic_framework.core.sic_application import SICApplication
 from nardial.controls import SessionControl
 from nardial.events import EventBus
 from nardial.listen_settings import LISTEN_SETTING_FIELDS, ListenSettings, resolve_listen_settings
+from nardial.log import set_log_level
 from nardial.providers.nlu.keywords import match_keywords, yesno_keywords
 from nardial.providers.device import DeviceAdapter, AnimationStyle
 from nardial.providers.tts import TTSProvider, _amplify_audio
@@ -22,6 +24,8 @@ from nardial.providers.llm import LLMProvider, Message
 from nardial.providers.vector_store import VectorStoreProvider
 from nardial.providers.screen import ScreenProvider
 from nardial.providers.vad import VADProvider
+
+logger = logging.getLogger(__name__)
 
 
 class InteractionConfig:
@@ -52,9 +56,9 @@ class InteractionConfig:
         :param vad_endpointing: Agent-wide switch: stop listening after the user has spoken and then been
             silent for `vad_silence_delay` seconds, as detected by the agent's `vad_provider`. Off by default.
         :param vad_silence_delay: Seconds of silence after speech before listening stops (default 0.5).
-        :param log_level: Lowest level of SIC log messages to show in the terminal and write to SIC's log file, e.g.
-            ``sic_logging.DEBUG`` (default INFO). Applied when the agent is created; before that,
-            importing ``nardial.providers`` has set the level to INFO.
+        :param log_level: Lowest level of NarDialPy and SIC log messages to show in the terminal, and of SIC log
+            messages to write to SIC's log file, e.g. ``sic_logging.DEBUG`` (default INFO). Applied when the agent is created; before that,
+            the level is INFO.
         :param log_to_file: Write SIC's log, which includes the transcripts of what was heard, to
             ``./logs`` (default True). Applied when the agent is created.
         :param llm_failure_text: What the robot says when an LLM dialog ends because the LLM fails, e.g.
@@ -132,6 +136,7 @@ class InteractionOrchestrator:
         self.app = SICApplication()
         self.logger = self.app.get_app_logger()
         self.app.set_log_level(int_config.log_level)
+        set_log_level(int_config.log_level)
         if int_config.log_to_file:
             self.app.set_log_file_path("./logs")
 
@@ -396,7 +401,7 @@ class InteractionOrchestrator:
                 confirm.cancel()
         if listening.done():
             return listening.result()
-        print(f"Keyword shortcut: '{matched.result().transcript}' -> {matched.result().intent}")
+        logger.info(f"Keyword shortcut: '{matched.result().transcript}' -> {matched.result().intent}")
         self.nlu_provider.cancel()
         self._previous_listen = listening
         return matched.result()
@@ -427,7 +432,7 @@ class InteractionOrchestrator:
         silence = None
 
         def stop_listening():
-            print(f"VAD: {settings.vad_silence_delay} s of silence after speech, stop listening")
+            logger.info(f"VAD: {settings.vad_silence_delay} s of silence after speech, stop listening")
             self.nlu_provider.cancel()
 
         def on_change_in_loop(is_speaking):

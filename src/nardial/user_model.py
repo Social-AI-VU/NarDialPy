@@ -1,6 +1,9 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Attempt to import the SIC Redis datastore message classes and client used by the demo.
 # The proxy will hide these details and gracefully fall back to in-memory behavior when unavailable.
@@ -100,8 +103,8 @@ class UserModel:
             _datastore_failed = True
             if required:
                 raise RuntimeError(f"The Redis datastore is required but not available: {e}") from e
-            print(f"[WARN] No Redis datastore, so the user model is only kept in memory. "
-                  f"Not trying again until the program restarts. ({e})")
+            logger.warning(f"No Redis datastore, so the user model is only kept in memory. "
+                           f"Not trying again until the program restarts. ({e})")
 
     def _check_datastore(self) -> None:
         """Raise a RuntimeError unless the participant's data can be read from and saved to the datastore."""
@@ -137,8 +140,8 @@ class UserModel:
             self._failing = True
             if self._first_read_ok is None:
                 self._first_read_ok = False
-            print(f"[WARN] Could not read the user model from the Redis datastore; "
-                  f"continuing with the values in memory. ({e})")
+            logger.warning(f"Could not read the user model from the Redis datastore; "
+                           f"continuing with the values in memory. ({e})")
 
     @staticmethod
     def _encode_value(value: Any) -> Any:
@@ -200,8 +203,8 @@ class UserModel:
             self._failing = False  # try reading again
             self._ensure_loaded()
             if self._failing:
-                print("[WARN] Completed dialogs and topics of interest are not saved to the Redis datastore, "
-                      "because the ones from earlier sessions could not be read and would be overwritten.")
+                logger.warning("Completed dialogs and topics of interest are not saved to the Redis datastore, "
+                               "because the ones from earlier sessions could not be read and would be overwritten.")
                 return
             completed_dialogs = list(dict.fromkeys(
                 [*(self._cache.get(_KEY_COMPLETED_DIALOGS) or []), *completed_dialogs]))
@@ -245,11 +248,11 @@ class UserModel:
             self._request(SetScopedKeyValuesRequest(scope_id=self._pid, keyvalues=encoded_items))
         except Exception as e:
             self._failing = True
-            print(f"[WARN] Could not save to the Redis datastore: {', '.join(map(str, self._unsaved))}. "
-                  f"Only kept in memory until a next save succeeds. ({e})")
+            logger.warning(f"Could not save to the Redis datastore: {', '.join(map(str, self._unsaved))}. "
+                           f"Only kept in memory until a next save succeeds. ({e})")
             return
         if self._failing:
-            print("[INFO] The Redis datastore works again; the values that were not saved are saved now.")
+            logger.info("The Redis datastore works again; the values that were not saved are saved now.")
         self._unsaved = {}
         self._failing = False
 
@@ -272,7 +275,7 @@ class UserModel:
             try:
                 self._request(DeleteScopedKeyValuesRequest(scope_id=self._pid, keys=[key]))
             except Exception as e:
-                print(f"[WARN] Could not delete {key} from the Redis datastore. ({e})")
+                logger.warning(f"Could not delete {key} from the Redis datastore. ({e})")
 
     def clear_remote(self) -> None:
         # Delete the entire user from datastore if available
@@ -280,7 +283,7 @@ class UserModel:
             try:
                 self._request(DeleteScopedRecordRequest(scope_id=self._pid))
             except Exception as e:
-                print(f"[WARN] Could not delete the user model from the Redis datastore. ({e})")
+                logger.warning(f"Could not delete the user model from the Redis datastore. ({e})")
                 return
         self._cache.clear()
         self._unsaved.clear()

@@ -34,7 +34,8 @@ class InteractionConfig:
                  signal_listening_behavior=True, listen_timeout=10, controls=None,
                  keyword_shortcut=None, listen_settings=None, yesno_keywords=None,
                  vad_endpointing=None, vad_silence_delay=None, log_level=sic_logging.INFO,
-                 log_to_file=True, llm_failure_text=None):
+                 log_to_file=True, llm_failure_text=None, llm_followup_fallback=None,
+                 llm_turn_fallback=None):
         """
         :param language: Language of the interaction ("en", "nl"); selects the default yes/no synonyms.
         :param controls: Optional pause/skip controls, e.g.
@@ -57,7 +58,13 @@ class InteractionConfig:
         :param log_to_file: Write SIC's log, which includes the transcripts of what was heard, to
             ``./logs`` (default True). Applied when the agent is created.
         :param llm_failure_text: What the robot says when an LLM dialog ends because the LLM fails, e.g.
-            "Let's do something else." Can contain ``%variable%`` placeholders. By default it says nothing.
+            "Let's do something else." A text, or a list of texts to choose from, which can contain
+            ``%variable%`` placeholders. By default it says nothing. A move or LLM dialog in the dialog
+            JSON can have its own ``llm_failure_text``; the same holds for the two settings below.
+        :param llm_followup_fallback: What the robot says when the LLM gives no follow-up sentence
+            (``llm_followup``), e.g. ["Thanks for telling me!", "Good to know!"].
+        :param llm_turn_fallback: What the robot says when the LLM gives no answer during an LLM dialog,
+            e.g. ["Can you tell me more?", "How come?"]. The robot listens after it.
         """
         self.language = language
         self.post_speech_delay = post_speech_delay
@@ -73,6 +80,8 @@ class InteractionConfig:
         self.log_level = log_level
         self.log_to_file = log_to_file
         self.llm_failure_text = llm_failure_text
+        self.llm_followup_fallback = llm_followup_fallback
+        self.llm_turn_fallback = llm_turn_fallback
         self.animated = True
         self.animation_style = AnimationStyle.EXPLANATORY
         self.always_regenerate = False

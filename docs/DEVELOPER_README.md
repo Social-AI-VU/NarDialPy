@@ -80,7 +80,7 @@ Question moves can update runtime state:
 - `set_variable` stores an extracted answer in `user_model`.
 - `add_interest` or `add_interest_from_answer` appends to `topics_of_interest`.
 - `outcomes` and `default_outcome` set `MiniDialog.current_outcome`.
-- `llm_followup` asks the LLM for a follow-up and speaks it.
+- `llm_followup` asks the LLM for a follow-up and speaks it, or `llm_followup_fallback` when the LLM gives none.
 
 Branching depends on these values. A `branch` move chooses `cases[current_outcome]` by default, or `cases[user_model[on]]` when `on` names another variable.
 
@@ -251,7 +251,9 @@ It owns:
 
 With `vad_endpointing` on and a `vad_provider` set, `_listen()` also calls `vad_provider.start(on_change)` for the duration of the listen (`_start_vad_endpointing()`). Once the user has spoken during this listen, a `False` (silence) starts a `vad_silence_delay` timer that a new `True` cancels. With an NLU provider that sends interim transcripts (`supports_interim_results`), the user counts as having spoken only after a non-empty transcript: the VAD alone also reacts to the robot's own voice and to noise, which would end the listen before the user said anything. If the VAD reported speech and then silence during this listen before that first transcript arrived (a short answer), the timer starts when the transcript arrives. With other NLU providers, a `True` from the VAD counts as speech. The transcript matters when the user answers right after the robot: the microphone also hears the robot, so the VAD can still be in its "speaking" state and never report a new start of speech; when it fires, the orchestrator calls `nlu_provider.cancel()`, which for Dialogflow returns the result for the audio so far. `ask_llm` listens use `listen_type="ask_llm"` and the move's listen settings.
 
-`request_from_llm()` builds provider-agnostic `Message` objects, optionally adds retrieved snippets from the vector store when RAG is enabled, calls `llm_provider.complete()`, and optionally parses JSON output.
+`request_from_llm()` builds provider-agnostic `Message` objects, optionally adds retrieved snippets from the vector store when RAG is enabled, calls `llm_provider.complete()`, and optionally parses JSON output. It returns `None` when the request fails.
+
+The texts for when the LLM gives no answer are defined in `llm_fallbacks.py`. `MiniDialog._choose_llm_fallback()` looks them up in the move or dialog first and then in `InteractionConfig`. In `_run_llm_exchange()` a fallback is a normal turn: it is spoken, logged with `fallback: true`, added to the history the LLM gets, and followed by a listen. After `MAX_LLM_FAILURES` failures in a row the exchange says `llm_failure_text` and ends.
 
 `disconnect()` closes TTS, device, vector store, and screen resources.
 

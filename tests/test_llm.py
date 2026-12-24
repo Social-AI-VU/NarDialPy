@@ -1,5 +1,6 @@
 import pytest
 
+from nardial.authoring.factory import DialogFactory
 from nardial.interaction_orchestrator import InteractionConfig
 from nardial.mini_dialogs import MiniDialog, LLMDialog
 from nardial.moves import MOVE_ASK_LLM, MOVE_ANSWER_LLM, MOVE_LLM_FOLLOWUP, MOVE_ANSWER_OPEN, MOVE_ANSWER_YESNO, MOVE_ANSWER_OPTIONS
@@ -276,20 +277,63 @@ async def test_dispatcher_runs_llm_followup_within_ask_open(
     assert any(entry['type'] == MOVE_LLM_FOLLOWUP for entry in session_history)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("answers, max_turns, expected", [
-    ([None], 5, ["Sorry Sam!"]),
-    ([None], 1, ["Sorry Sam!"]),
-    ([None, "Hi", "Bye <<QUIT>>"], 5, ["Hi", "Bye"]),
-])
-async def test_llm_failure_text_is_said_when_the_llm_keeps_failing(
-        session_history, topics_of_interest, make_mock_agent, answers, max_turns, expected):
-    agent = make_mock_agent(ask_llm_side_effect=answers, ask_open_side_effect=["ok"])
-    agent.orchestrator.interaction_conf = InteractionConfig(llm_failure_text="Sorry %name%!")
+def _dialog_with_fallbacks(agent, session_history, topics_of_interest, **config):
+    agent.orchestrator.interaction_conf = InteractionConfig(**config)
     md = MiniDialog('test', moves=[])
     md.set_conversation_config(agent, session_history, topics_of_interest, {"name": "Sam"})
+    return md
 
-    await md._run_llm_exchange(prompt="p", max_turns=max_turns, quit_signal="<<QUIT>>")
 
-    assert [call.args[0] for call in agent.say.call_args_list] == expected
-    assert agent.ask_llm.call_count <= 3
+def _said(agent):
+    return [call.args[0] for call in agent.say.call_args_list]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers, max_turns, fallbacks, expected", [
+    # Without a text for the turn, the LLM is asked again once
+    ([None], 5, {}, ["Sorry Sam!"]),
+    ([None], 1, {}, ["Sorry Sam!"]),
+    ([None, "Hi", "Bye <<QUIT>>"], 5, {}, ["Hi", "Bye"]),
+    # The dialog's own texts, each at its own moment
+    ([None], 5, {"llm_opening_fallback": "Hello %name%", "llm_failure_text": "Oh no"}, ["Hello Sam", "Oh no"]),
+    (["Hi", None, "Bye <<QUIT>>"], 5, {"llm_turn_fallback": "Go on"}, ["Hi", "Go on", "Bye"]),
+    (["Hi", None], 5, {"llm_turn_fallback": ["Go on"], "llm_failure_text": ""}, ["Hi", "Go on"]),
+    # The text took the last turn, so nothing is missing
+    (["Hi", None], 2, {"llm_turn_fallback": "Go on"}, ["Hi", "Go on"]),
+])
+async def test_llm_exchange_when_the_llm_fails(
+        session_history, topics_of_interest, make_mock_agent, answers, max_turns, fallbacks, expected):
+    agent = make_mock_agent(ask_llm_side_effect=answers, ask_open_side_effect=["ok"])
+    md = _dialog_with_fallbacks(agent, session_history, topics_of_interest, llm_failure_text="Sorry %name%!")
+
+    await md._run_llm_exchange(prompt="p", max_turns=max_turns, quit_signal="<<QUIT>>", llm_fallbacks=fallbacks)
+
+    assert _said(agent) == expected
+
+
+@pytest.mark.asyncio
+async def test_llm_followup_fallback_of_the_move_goes_before_the_general_ones(
+        session_history, topics_of_interest, make_mock_agent):
+    agent = make_mock_agent(ask_llm_side_effect=[None], ask_open_side_effect=["ok"])
+    md = _dialog_with_fallbacks(agent, session_history, topics_of_interest, llm_followup_fallback=["A", "B"])
+    move = {"type": "ask_open", "text": "Q?", "llm_followup": "p"}
+
+    await md.handle_move_ask_open(move)
+    await md.handle_move_ask_open(move)
+    await md.handle_move_ask_open({**move, "llm_followup_fallback": "Specific"})
+    await md.handle_move_ask_open({**move, "llm_followup_fallback": ""})
+
+    assert sorted(_said(agent)[:2]) == ["A", "B"]
+    assert _said(agent)[2:] == ["Specific"]
+    assert [e["fallback"] for e in session_history if e["type"] == MOVE_LLM_FOLLOWUP] == [True] * 3
+
+
+def test_llm_fallbacks_in_dialog_json():
+    doc = {"id": "d", "type": "llm_based", "prompt": "p", "llm_turn_fallback": ["a", "b"], "llm_failure_text": "c",
+           "moves": [{"type": "ask_yesno", "text": "Q?", "llm_followup_fallback": "d"}]}
+    saved = DialogFactory.to_json(DialogFactory.from_json(doc))
+    assert {name: saved[name] for name in doc} == doc
+
+    doc["llm_turn_fallback"] = 1
+    doc["moves"][0]["llm_followup_fallback"] = [1]
+    assert len(DialogFactory.validate_doc(doc)) == 2

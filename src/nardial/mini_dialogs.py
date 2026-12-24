@@ -7,6 +7,8 @@ import random
 from nardial.dialog_types import register_dialog_type
 from nardial.eligibility import DependencyMetRule, ExcludeIfSeenRule, NarrativeOrderingRule, VariableDependencyMetRule
 from nardial.events import EventBus
+from nardial.llm_fallbacks import LLM_FAILURE_TEXT, LLM_FOLLOWUP_FALLBACK, LLM_OPENING_FALLBACK, LLM_TURN_FALLBACK, \
+    llm_fallbacks_from_dict, validate_llm_fallbacks
 from nardial.moves import MOVE_SAY, MOVE_SAY_OPTIONS, MOVE_ASK_YESNO, MOVE_ASK_OPEN, MOVE_ASK_OPTIONS, MOVE_PLAY_AUDIO, MOVE_MOTION_SEQUENCE, \
     MOVE_ANIMATION, \
     MoveAskYesNo, MoveAskOpen, MoveAskOptions, MovePlayAudio, MoveMotionSequence, MoveAnimation, MoveBranch, \
@@ -441,7 +443,25 @@ class MiniDialog:
         elif move_type == MOVE_GO_TO_DIALOG:
             await self.handle_move_go_to_dialog(move)
 
-    async def _generate_llm_followup(self, user_answer: str, system_prompt: str, voice_settings=None):
+    def _choose_llm_fallback(self, name: str, fallbacks: Optional[dict] = None) -> Optional[str]:
+        """What to say when the LLM gives no answer, or None. ``name`` is one of the fields in
+        ``llm_fallbacks.py`` and ``fallbacks`` has the ones of the move or dialog, which go before
+        those of ``InteractionConfig``. A text that was said less often this session goes first."""
+        texts = (fallbacks or {}).get(name)
+        if texts is None:
+            texts = getattr(self.conversation_agent.orchestrator.interaction_conf, name, None)
+        if isinstance(texts, str):
+            texts = [texts]
+        if not isinstance(texts, (list, tuple)):
+            return None
+        texts = [self._replace_variables(text) for text in texts if text.strip()]
+        if not texts:
+            return None
+        said = [entry.get("text") or entry.get("question") for entry in self.session_history if entry.get("fallback")]
+        fewest = min(said.count(text) for text in texts)
+        return random.choice([text for text in texts if said.count(text) == fewest])
+
+    async def _generate_llm_followup(self, user_answer: str, system_prompt: str, voice_settings=None, fallback=None):
         """Call the LLM to generate a contextual followup to the user's answer and speak it."""
         context_messages = []
         for entry in self.session_history:
@@ -454,9 +474,13 @@ class MiniDialog:
             context_messages=context_messages,
             system_prompt=system_prompt,
         )
+        extra = {}
+        if not (llm_text or "").strip():
+            llm_text = self._choose_llm_fallback(LLM_FOLLOWUP_FALLBACK, {LLM_FOLLOWUP_FALLBACK: fallback})
+            extra = {"fallback": True}
         if llm_text:
             # Respect per-move voice settings when speaking the generated followup
-            self._record_robot(MOVE_LLM_FOLLOWUP, llm_text)
+            self._record_robot(MOVE_LLM_FOLLOWUP, llm_text, **extra)
             await self.conversation_agent.say(llm_text, voice_settings=voice_settings)
 
     async def handle_move_say(self, move):
@@ -502,7 +526,7 @@ class MiniDialog:
         # Optional LLM-generated followup response, speak with same voice as the move if provided
         if move.llm_followup:
             await self._generate_llm_followup(user_answer=answer or "", system_prompt=move.llm_followup,
-                                              voice_settings=voice_settings)
+                                              voice_settings=voice_settings, fallback=move.llm_followup_fallback)
 
         return answer
 
@@ -546,7 +570,7 @@ class MiniDialog:
         # Optional LLM-generated followup response
         if move.llm_followup:
             await self._generate_llm_followup(user_answer=answer or "", system_prompt=move.llm_followup,
-                                              voice_settings=voice_settings)
+                                              voice_settings=voice_settings, fallback=move.llm_followup_fallback)
 
         return answer
 
@@ -575,7 +599,7 @@ class MiniDialog:
         # Optional LLM-generated followup response
         if move.llm_followup:
             await self._generate_llm_followup(user_answer=answer or "", system_prompt=move.llm_followup,
-                                              voice_settings=voice_settings)
+                                              voice_settings=voice_settings, fallback=move.llm_followup_fallback)
 
         return answer
 
@@ -609,13 +633,15 @@ class MiniDialog:
             index_name=move.index_name if hasattr(move, "index_name") else None,
             voice_settings=voice_settings,
             listen_settings=move.listen_settings,
+            llm_fallbacks=move.llm_fallbacks,
         )
 
     async def _run_llm_exchange(self, prompt: str, max_turns: int, set_variable: Optional[str] = None,
                           quit_phrases: Optional[List[str]] = None, quit_signal: Optional[str] = None,
                           speak_first: bool = True, duration: Optional[float] = None,
                           rag_enabled: bool = False, index_name: Optional[str] = None, voice_settings=None,
-                          listen_settings: Optional[dict] = None, opening_instruction: Optional[str] = None):
+                          listen_settings: Optional[dict] = None, opening_instruction: Optional[str] = None,
+                          llm_fallbacks: Optional[dict] = None):
         # Everything the LLM gets to see besides the system prompt, ending with the latest user message.
         dialog_history = []
         user_input = ""
@@ -643,7 +669,8 @@ class MiniDialog:
             opening = self._replace_variables(opening_instruction or "").strip()
             dialog_history.append(Message(role="user", content=opening or DEFAULT_OPENING_INSTRUCTION))
 
-        failures = 0
+        failures = 0  # in a row
+        unanswered = False  # the LLM gave no answer and the robot said nothing instead
         for _ in range(max_turns or MAX_LLM_TURNS):
             timeout = remaining_time()
             if timeout is not None and timeout <= 0:
@@ -656,24 +683,34 @@ class MiniDialog:
                 index_name=index_name,
                 rag_query=user_input,
             )
-            if llm_text is None:
+            extra = {}
+            if (llm_text or "").strip():
+                failures = 0
+            else:
                 failures += 1
+                unanswered = True
                 if failures >= MAX_LLM_FAILURES:
                     break
-                continue
-            failures = 0
+                # Say a prepared text as this turn. Without one, ask the LLM again
+                opening = speak_first and len(dialog_history) == 1
+                llm_text = self._choose_llm_fallback(LLM_OPENING_FALLBACK if opening else LLM_TURN_FALLBACK,
+                                                     llm_fallbacks)
+                if llm_text is None:
+                    continue
+                extra = {"fallback": True}
+            unanswered = False
 
             # If the LLM embeds a quit signal, speak any remaining content and stop
             if quit_signal and quit_signal in llm_text:
                 clean = llm_text.replace(quit_signal, "").strip()
                 if clean:
                     # speak with the move's voice settings if provided
-                    self._record_robot(MOVE_SAY, clean)
+                    self._record_robot(MOVE_SAY, clean, **extra)
                     await agent.say(clean, voice_settings=voice_settings)
                 return
 
             # Ask the user the LLM's text and listen for reply
-            self._record_question(MOVE_ASK_LLM, llm_text)
+            self._record_question(MOVE_ASK_LLM, llm_text, **extra)
             await agent.say(llm_text, voice_settings=voice_settings)
             timeout = remaining_time()
             if timeout is not None and timeout <= 0:
@@ -702,12 +739,11 @@ class MiniDialog:
             if quit_happened:
                 return
 
-        if failures:
+        if unanswered:
             agent.orchestrator.logger.error("This LLM dialog ended because the LLM failed. The session continues.")
-            text = getattr(agent.orchestrator.interaction_conf, "llm_failure_text", None)
+            text = self._choose_llm_fallback(LLM_FAILURE_TEXT, llm_fallbacks)
             if text:
-                text = self._replace_variables(text)
-                self._record_robot(MOVE_SAY, text)
+                self._record_robot(MOVE_SAY, text, fallback=True)
                 await agent.say(text, voice_settings=voice_settings)
 
     async def handle_move_timed_wait(self, move):
@@ -1127,12 +1163,14 @@ class LLMDialog(MiniDialog):
                  variable_dependencies=None, quit_phrases: Optional[List[str]] = None, quit_signal: Optional[str] = None,
                  speak_first: bool = True, duration: Optional[float] = None,
                  rag_enabled: bool = False, index_name: Optional[str] = None, characters=None, prerequisites=None,
-                 opening_instruction: Optional[str] = None):
+                 opening_instruction: Optional[str] = None, llm_fallbacks: Optional[dict] = None):
         super().__init__(dialog_id, moves, dependencies, variable_dependencies, characters=characters, prerequisites=prerequisites)
         self.prompt = prompt
         self.max_turns = max_turns or MAX_LLM_TURNS
         self.speak_first = speak_first
         self.opening_instruction = opening_instruction
+        # What to say when the LLM gives no answer; see llm_fallbacks.py
+        self.llm_fallbacks = dict(llm_fallbacks or {})
         self.duration = duration
         self.rag_enabled = rag_enabled
         self.index_name = index_name
@@ -1161,6 +1199,7 @@ class LLMDialog(MiniDialog):
             errs.append("quit_phrases must be a list of strings for llm_based dialogs")
         if "quit_signal" in doc and not isinstance(doc.get("quit_signal"), str):
             errs.append("quit_signal must be string for llm_based dialogs")
+        errs.extend(validate_llm_fallbacks(doc))
         return errs
 
     @classmethod
@@ -1175,6 +1214,7 @@ class LLMDialog(MiniDialog):
             duration=doc.get("duration"),
             rag_enabled=doc.get("rag_enabled", False),
             index_name=doc.get("index_name"),
+            llm_fallbacks=llm_fallbacks_from_dict(doc),
             **common,
         )
 
@@ -1190,6 +1230,7 @@ class LLMDialog(MiniDialog):
             "duration": getattr(self, "duration", None),
             "rag_enabled": getattr(self, "rag_enabled", False),
             "index_name": getattr(self, "index_name", None),
+            **getattr(self, "llm_fallbacks", {}),
         }
 
     async def run(self, agent, session_history=None, topics_of_interest=None, user_model=None, registry=None):
@@ -1208,6 +1249,7 @@ class LLMDialog(MiniDialog):
             duration=self.duration,
             rag_enabled=self.rag_enabled,
             index_name=self.index_name,
+            llm_fallbacks=self.llm_fallbacks,
         )
 
 

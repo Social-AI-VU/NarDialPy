@@ -1,8 +1,9 @@
 from typing import Optional
-from typing import Dict, List
+from typing import Dict, List, Union
 from abc import abstractmethod
 
 from nardial.listen_settings import listen_settings_from_dict
+from nardial.llm_fallbacks import llm_fallbacks_from_dict
 
 MOVE_SAY = "say"
 MOVE_SAY_OPTIONS = "say_options"
@@ -114,7 +115,8 @@ class MoveAskYesNo(Move):
     def __init__(self, text: str, set_variable: Optional[str] = None,
                  add_interest: Optional[str] = None, llm_followup: Optional[str] = None,
                  outcomes: Optional[Dict[str, str]] = None, default_outcome: Optional[str] = None,
-                 timeout : Optional[int] = None, listen_settings: Optional[dict] = None):
+                 timeout : Optional[int] = None, listen_settings: Optional[dict] = None,
+                 llm_followup_fallback: Union[str, List[str], None] = None):
         """
         :param text: Question text to ask the user.
         :param set_variable: Optional user model variable to store the answer.
@@ -123,6 +125,7 @@ class MoveAskYesNo(Move):
         :param outcomes: Mapping from answers to outcome labels.
         :param default_outcome: Fallback outcome label if no match is found.
         :param listen_settings: The move's listen settings, e.g. ``{"keyword_shortcut": False}``.
+        :param llm_followup_fallback: Text, or texts to choose from, when the LLM gives no follow-up.
         """
         super().__init__()
         self.type = MOVE_ASK_YESNO
@@ -132,6 +135,7 @@ class MoveAskYesNo(Move):
         self.outcomes = dict(outcomes or {})
         self.default_outcome = default_outcome
         self.llm_followup = llm_followup
+        self.llm_followup_fallback = llm_followup_fallback
         self.timeout = timeout
         self.listen_settings = dict(listen_settings or {})
 
@@ -154,6 +158,7 @@ class MoveAskYesNo(Move):
             outcomes=data.get("outcomes"),
             default_outcome=data.get("default_outcome"),
             llm_followup=data.get("llm_followup"),
+            llm_followup_fallback=data.get("llm_followup_fallback"),
             timeout=data.get("timeout"),
             listen_settings=listen_settings_from_dict(data),
         )
@@ -170,7 +175,8 @@ class MoveAskOpen(Move):
                  personalize_followup: Optional[bool] = None,
                  outcomes: Optional[Dict[str, str]] = None, default_outcome: Optional[str] = None,
                  llm_followup: Optional[str] = None, timeout: Optional[int] = None,  llm_extract_entity: bool = False,
-                 context: Optional[Dict[str, int]] = None, listen_settings: Optional[dict] = None):
+                 context: Optional[Dict[str, int]] = None, listen_settings: Optional[dict] = None,
+                 llm_followup_fallback: Union[str, List[str], None] = None):
         """
         :param text: Question text to ask the user.
         :param set_variable: Variable name to store extracted answer value.
@@ -183,6 +189,7 @@ class MoveAskOpen(Move):
         :param llm_extract_entity: Whether to let the LLM extract the key entity from the answer before storing it.
         :param context: Optional NLU context passed to the listening function (e.g. Dialogflow contexts).
         :param listen_settings: The move's listen settings, e.g. ``{"keyword_shortcut": False}``.
+        :param llm_followup_fallback: Text, or texts to choose from, when the LLM gives no follow-up.
         """
         super().__init__()
         self.type = MOVE_ASK_OPEN
@@ -194,6 +201,7 @@ class MoveAskOpen(Move):
         self.outcomes = dict(outcomes or {})
         self.default_outcome = default_outcome
         self.llm_followup = llm_followup
+        self.llm_followup_fallback = llm_followup_fallback
         self.timeout = timeout
         self.listen_settings = dict(listen_settings or {})
         self.llm_extract_entity = llm_extract_entity
@@ -220,6 +228,7 @@ class MoveAskOpen(Move):
             outcomes=data.get("outcomes"),
             default_outcome=data.get("default_outcome"),
             llm_followup=data.get("llm_followup"),
+            llm_followup_fallback=data.get("llm_followup_fallback"),
             timeout=data.get("timeout"),
             llm_extract_entity=data.get("llm_extract_entity", False),
             context=data.get("context"),
@@ -235,7 +244,8 @@ class MoveAskOptions(Move):
     def __init__(self, text: str, options: List[str], set_variable: Optional[str] = None,
                  add_interest_from_variable: Optional[str] = None, llm_followup: Optional[str] = None,
                  outcomes: Optional[Dict[str, str]] = None, default_outcome: Optional[str] = None,
-                 timeout: Optional[int] = None, listen_settings: Optional[dict] = None):
+                 timeout: Optional[int] = None, listen_settings: Optional[dict] = None,
+                 llm_followup_fallback: Union[str, List[str], None] = None):
         """
         :param text: Question text to present to the user.
         :param options: List of selectable options.
@@ -245,6 +255,7 @@ class MoveAskOptions(Move):
         :param outcomes: Mapping from answers to outcome labels.
         :param default_outcome: Fallback outcome label.
         :param listen_settings: The move's listen settings, e.g. ``{"keyword_shortcut": False}``.
+        :param llm_followup_fallback: Text, or texts to choose from, when the LLM gives no follow-up.
         """
         super().__init__()
         self.type = MOVE_ASK_OPTIONS
@@ -255,6 +266,7 @@ class MoveAskOptions(Move):
         self.outcomes = dict(outcomes or {})
         self.default_outcome = default_outcome
         self.llm_followup = llm_followup
+        self.llm_followup_fallback = llm_followup_fallback
         self.timeout = timeout
         self.listen_settings = dict(listen_settings or {})
 
@@ -278,6 +290,7 @@ class MoveAskOptions(Move):
             outcomes=data.get("outcomes"),
             default_outcome=data.get("default_outcome"),
             llm_followup=data.get("llm_followup"),
+            llm_followup_fallback=data.get("llm_followup_fallback"),
             timeout=data.get("timeout"),
             listen_settings=listen_settings_from_dict(data),
         )
@@ -292,7 +305,7 @@ class MoveAskLLM(Move):
                  max_turns: Optional[int] = None, quit_phrases: Optional[List[str]] = None,
                  quit_signal: Optional[str] = None,
                  outcomes: Optional[Dict[str, str]] = None, default_outcome: Optional[str] = None,
-                 listen_settings: Optional[dict] = None):
+                 listen_settings: Optional[dict] = None, llm_fallbacks: Optional[dict] = None):
         """
         :param prompt: System prompt guiding the LLM interaction.
         :param set_variable: Variable to store extracted user input.
@@ -302,6 +315,7 @@ class MoveAskLLM(Move):
         :param outcomes: Mapping from answers to outcome labels.
         :param default_outcome: Fallback outcome label.
         :param listen_settings: The move's listen settings, e.g. ``{"vad_endpointing": True}``.
+        :param llm_fallbacks: What to say when the LLM gives no answer, e.g. ``{"llm_turn_fallback": "Tell me more!"}``.
         """
         super().__init__()
         self.type = MOVE_ASK_LLM
@@ -310,6 +324,7 @@ class MoveAskLLM(Move):
         self.max_turns = max_turns
         self.quit_phrases = [p for p in (quit_phrases or []) if p]
         self.quit_signal = quit_signal if quit_signal is not None else LLM_QUIT_SIGNAL
+        self.llm_fallbacks = dict(llm_fallbacks or {})
         self.outcomes = dict(outcomes or {})
         self.default_outcome = default_outcome
         self.listen_settings = dict(listen_settings or {})
@@ -332,6 +347,7 @@ class MoveAskLLM(Move):
             max_turns=data.get("max_turns"),
             quit_phrases=data.get("quit_phrases"),
             quit_signal=data.get("quit_signal"),
+            llm_fallbacks=llm_fallbacks_from_dict(data),
             outcomes=data.get("outcomes"),
             default_outcome=data.get("default_outcome"),
             listen_settings=listen_settings_from_dict(data),

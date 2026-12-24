@@ -364,22 +364,55 @@ Both settings can be used in `InteractionConfig` (as arguments or in `listen_set
 
 ### When the LLM fails
 
-An error of the LLM never stops the session. It is logged with its reason, and the robot skips the follow-up sentence. An LLM dialog tries again once. If that fails too, the dialog ends and the session continues with what comes next.
+An error of the LLM never stops the session. It is logged with its reason. You decide what the robot says instead of the LLM: general texts in Python, and a specific text in the dialog JSON where one is needed.
+
+| Setting | Said when | Then |
+|---|---|---|
+| `llm_followup_fallback` | The LLM gives no follow-up sentence (`llm_followup`) | The dialog continues with the next move |
+| `llm_opening_fallback` | The LLM does not open the LLM dialog. Only in the JSON | The robot listens and the LLM dialog continues |
+| `llm_turn_fallback` | The LLM gives no answer later in the LLM dialog | The robot listens and the LLM dialog continues |
+| `llm_failure_text` | The LLM fails twice in a row, or in the last turn when there is no text for that turn | The LLM dialog ends and the session continues |
+
+Each setting is a text or a list of texts. From a list, the robot picks a random text that it used least in this session. Texts can contain `%variable%` placeholders.
+
+**General texts** go in `InteractionConfig`. They are used everywhere, so choose texts that always fit:
 
 ```python
-llm = OpenAIGPTProvider(timeout=20)
-
 agent = ConversationAgent(
     ...,  # device and providers as in the setups above
-    llm_provider=llm,
-    int_config=InteractionConfig(llm_failure_text="My head is a bit fuzzy. Let's do something else!"),
+    llm_provider=OpenAIGPTProvider(timeout=20),
+    int_config=InteractionConfig(
+        llm_followup_fallback=["Thanks for telling me!", "Good to know!"],
+        llm_turn_fallback=["Can you tell me more about that?", "What makes you say that?"],
+        llm_failure_text="My head is a bit fuzzy. Let's do something else!",
+    ),
 )
 ```
 
-| Setting | Default | Effect |
-|---|---|---|
-| `timeout` of `OpenAIGPTProvider` | `20` | Seconds to wait for an answer of the LLM. After that the request counts as failed |
-| `llm_failure_text` of `InteractionConfig` | `None` | What the robot says when an LLM dialog ends because the LLM fails. Can contain `%variable%` placeholders. By default it says nothing |
+**Specific texts** go in the JSON, in the move or `llm_based` dialog that uses the LLM. They replace the general texts there. An empty text (`""`) turns the general text off.
+
+```json
+{
+  "type": "ask_open",
+  "text": "What did you have for breakfast?",
+  "llm_followup": "Respond warmly to the breakfast of the child.",
+  "llm_followup_fallback": "Yummy! I only eat electricity."
+}
+```
+
+```json
+{
+  "type": "ask_llm",
+  "prompt": "You are a baker. Let the child order a cake.",
+  "llm_opening_fallback": "Welcome to my bakery! What cake would you like?",
+  "llm_turn_fallback": ["Good choice! What should be on top?", "And who is the cake for?"],
+  "llm_failure_text": "Oh, my oven is beeping! I have to close the bakery."
+}
+```
+
+Without an opening or turn text, the robot is silent and asks the LLM once more. Without any texts, it skips the follow-up sentence, and it ends a failed LLM dialog without saying anything.
+
+`OpenAIGPTProvider(timeout=20)` sets how many seconds the robot waits for an answer. After that the request counts as failed.
 
 ---
 
@@ -494,6 +527,7 @@ Each session holds its moves as `events`, each with a `timestamp` in local time:
 | `intent` | The intent the NLU recognised in that attempt: how the answer was understood (e.g. `yesno_yes`). |
 | `entity` | The entity found by the NLU (e.g. a Dialogflow parameter) or extracted by the LLM (`llm_extract_entity`). |
 | `interrupted` | `true` when listening was stopped early by pause or `skip_listen` (on the answer and on each attempt). |
+| `fallback` | `true` when the robot said a prepared text because the [LLM failed](#when-the-llm-fails). Only present then. |
 | `attempts` | Every try, with its own `timestamp`, `text`, `intent` and `interrupted`. Only present when the question was asked more than once. |
 
 Other system events:
@@ -721,6 +755,9 @@ A fully LLM-driven dialog where the robot and user engage in a free-form multi-t
 | `quit_signal` | string | | Token the LLM can embed to signal it wants to end (default: `"<<QUIT>>"`) |
 | `rag_enabled` | boolean | | Enable Retrieval-Augmented Generation (RAG). When `true`, the LLM retrieves context from a vector index before generating responses. Requires configuring a compatible RAG backend through `social-interaction-cloud`. |
 | `index_name` | string | Required when `rag_enabled` is `true` | Name of the RAG index to query |
+| `llm_opening_fallback` | string or array of strings | | What the robot says when the LLM gives no opening. See [When the LLM fails](#when-the-llm-fails) |
+| `llm_turn_fallback` | string or array of strings | | What the robot says when the LLM gives no answer later in the conversation |
+| `llm_failure_text` | string or array of strings | | What the robot says when the conversation ends because the LLM keeps failing |
 
 ```json
 {
@@ -885,6 +922,7 @@ Asks a free-text question and listens for any spoken reply. The answer can be st
 | `default_outcome` | string | | Outcome label when no answer or no match is found |
 | `add_interest_from_answer` | boolean | | If `true`, adds the answer to the user's topics of interest |
 | `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence after the user replies |
+| `llm_followup_fallback` | string or array of strings | | What the robot says when the LLM gives no follow-up sentence. See [When the LLM fails](#when-the-llm-fails) |
 | `llm_extract_entity` | boolean | | If `true`, the LLM extracts the key entity from the answer (e.g. `"dog"` from `"my favorite animal is a dog"`) before it is stored; unrelated answers store nothing. Default `false` |
 | `timeout` | number | | Seconds to listen for an answer. Defaults to `InteractionConfig(listen_timeout=...)` (10 s) |
 
@@ -918,6 +956,7 @@ Asks a yes/no question. The detected intent (`"yes"`, `"no"`, `"dontknow"`) driv
 | `default_outcome` | string | | Outcome label used as fallback |
 | `add_interest` | string | | Topic added to interest list when the user answers `"yes"` |
 | `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence |
+| `llm_followup_fallback` | string or array of strings | | What the robot says when the LLM gives no follow-up sentence. See [When the LLM fails](#when-the-llm-fails) |
 | `timeout` | number | | Seconds to listen for an answer. Defaults to `InteractionConfig(listen_timeout=...)` (10 s) |
 | `keyword_shortcut` | boolean | | Stop listening as soon as a short yes/no/don't know synonym is recognised. Overrides `InteractionConfig`; see [Keyword shortcut](#keyword-shortcut-for-short-answers) |
 
@@ -948,6 +987,7 @@ Presents a multiple-choice question. The selected option drives branching and ca
 | `default_outcome` | string | | Outcome label when nothing matches |
 | `add_interest_from_variable` | string | | After storing, adds the named variable's value as a topic of interest |
 | `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence |
+| `llm_followup_fallback` | string or array of strings | | What the robot says when the LLM gives no follow-up sentence. See [When the LLM fails](#when-the-llm-fails) |
 | `timeout` | number | | Seconds to listen for an answer. Defaults to `InteractionConfig(listen_timeout=...)` (10 s) |
 | `keyword_shortcut` | boolean | | Stop listening as soon as a short answer naming one of the options is recognised. Overrides `InteractionConfig`; see [Keyword shortcut](#keyword-shortcut-for-short-answers) |
 
@@ -980,6 +1020,9 @@ Starts a multi-turn LLM-driven exchange *within* an otherwise scripted dialog. U
 | `set_variable` | string | | Stores the user's last reply in the user model |
 | `quit_phrases` | array of strings | | User phrases that end the exchange early |
 | `quit_signal` | string | | Token the LLM emits to signal it wants to stop |
+| `llm_opening_fallback` | string or array of strings | | What the robot says when the LLM gives no opening. See [When the LLM fails](#when-the-llm-fails) |
+| `llm_turn_fallback` | string or array of strings | | What the robot says when the LLM gives no answer later in the conversation |
+| `llm_failure_text` | string or array of strings | | What the robot says when the conversation ends because the LLM keeps failing |
 
 ```json
 {

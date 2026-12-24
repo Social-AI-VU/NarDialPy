@@ -14,7 +14,7 @@
       { "type": "say", "text": "I can display images on screen." },
       {
         "type": "show_image",
-        "src": "assets/images/robot.jpg"
+        "src": "assets/images/apple.jpg"
       },
       { "type": "timed_wait", "duration_seconds": 4.0 },
       { "type": "say", "text": "I can also embed external web pages." },

@@ -74,7 +74,7 @@ class PepperTabletScreenAdapter(SICScreenAdapter):
         Security type — one of ``"open"``, ``"wep"``, ``"wpa"``, ``"wpa2"``
         (default: ``"wpa2"``).
     assets_root : str or None
-        Optional root directory for local assets (images, videos)
+        No longer used; pass it to ``screen_webserver_conf()`` instead.
     """
 
     def __init__(

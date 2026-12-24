@@ -91,13 +91,13 @@ class SessionControl:
     def pause(self) -> None:
         self._running.clear()
         self._paused.set()
-        print(f"[INFO] Session paused. Press {self._triggers_for('toggle_pause')} to continue.")
+        logger.info(f"Session paused. Press {self._triggers_for('toggle_pause')} to continue.")
         self._notify("pause")
 
     def resume(self) -> None:
         self._paused.clear()
         self._running.set()
-        print("[INFO] Session resumed.")
+        logger.info("Session resumed.")
         self._notify("resume")
 
     def toggle_pause(self) -> None:
@@ -134,7 +134,7 @@ class SessionControl:
         for source in self.sources:
             source.start(bus)
         if self.paused:
-            print(f"[INFO] Session starts paused. Press {self._triggers_for('toggle_pause')} to start.")
+            logger.info(f"Session starts paused. Press {self._triggers_for('toggle_pause')} to start.")
 
     async def stop(self) -> None:
         for source in self.sources:

@@ -462,15 +462,21 @@ Without an opening or turn text, the robot is silent and asks the LLM once more.
 
 | `InteractionConfig` setting | Default | Effect |
 |---|---|---|
-| `log_level` | `sic_logging.INFO` | Lowest level of SIC log messages shown in the terminal and written to SIC's log file. Use `sic_logging.DEBUG` (from `sic_framework.core`) to see everything |
+| `log_level` | `sic_logging.INFO` | Lowest level of NarDialPy and SIC log messages shown in the terminal, and of SIC log messages written to SIC's log file. Use `sic_logging.DEBUG` (from `sic_framework.core`) to see everything |
 | `log_to_file` | `True` | Writes SIC's log, including transcripts of what was heard, to `./logs` |
 
 `log_level` applies once the agent is created. Until then, while the device and providers connect, the level is `INFO`. To see everything from the start, run this after importing `nardial` and before creating the device:
 
 ```python
+import logging
 from sic_framework.core import sic_logging
 sic_logging.set_log_level(sic_logging.DEBUG)
+logging.getLogger("nardial").setLevel(logging.DEBUG)
 ```
+
+At `INFO` level the terminal also shows what participants said, so you can check it during a session. To hide it, set `log_level=sic_logging.WARNING` and `SessionManager(print_session_history=False)`. This does not change what is saved in `participants/<participant_id>.json`.
+
+NarDialPy uses Python's `logging` with loggers named `nardial.*`, so you can also send its messages to a file or format them yourself. If your program shows log messages in the terminal itself (e.g. with `logging.basicConfig()`), NarDialPy leaves that to your program.
 
 ---
 
@@ -689,7 +695,7 @@ def choose_math_level(last_correct, needed_help):
 
 - Prerequisites run in the order listed, after the dialog has been picked. They can't change whether the dialog itself is eligible, only what happens once it runs.
 - Registered functions must be regular (not `async`) functions. They get only the `args` from the JSON, not the dialog or the user model.
-- If a function isn't registered or raises an error, the error is printed and the remaining prerequisites and the dialog still run.
+- If a function isn't registered or raises an error, the error is logged and the remaining prerequisites and the dialog still run.
 
 ---
 

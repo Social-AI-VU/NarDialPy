@@ -11,10 +11,13 @@ Usage:
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import os
 from collections import defaultdict
 from html import escape
+
+logger = logging.getLogger(__name__)
 
 
 def load_dialogs(path: str):
@@ -26,7 +29,7 @@ def load_dialogs(path: str):
     ids = [d.get("id") for d in data]
     dups = {i for i in ids if ids.count(i) > 1}
     if dups:
-        print(f"Warning: duplicate dialog ids found: {sorted(dups)}")
+        logger.warning(f"Duplicate dialog ids found: {sorted(dups)}")
     return data
 
 

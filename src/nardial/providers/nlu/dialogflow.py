@@ -1,3 +1,4 @@
+import logging
 import threading
 from typing import Any, Callable
 
@@ -10,6 +11,8 @@ from sic_framework.services.dialogflow.dialogflow import (
 )
 
 from nardial.providers.nlu import NLUResult
+
+logger = logging.getLogger(__name__)
 
 
 class DialogflowNLUProvider:
@@ -45,20 +48,20 @@ class DialogflowNLUProvider:
                 GetIntentRequest(self._request_id, context), timeout=timeout + self.stop_grace_seconds
             )
         except TimeoutError as e:
-            print("Dialogflow timeout:", e)
+            logger.warning(f"Dialogflow timeout: {e}")
             return NLUResult(transcript="", intent=None)
         finally:
             stopper.cancel()
             self._on_interim = None
 
-        print("The detected intent:", reply.intent)
+        logger.info(f"The detected intent: {reply.intent}")
         # The service returns QueryResult(dict()) when the stream ends without a query result.
         query_result = getattr(reply.response, "query_result", None)
         transcript = (query_result.query_text if query_result else "") or ""
         intent = reply.intent if reply.intent else None
         parameters = self._parameters_to_dict(query_result) if query_result else {}
         if parameters:
-            print("The detected parameters:", parameters)
+            logger.info(f"The detected parameters: {parameters}")
         return NLUResult(transcript=transcript, intent=intent, parameters=parameters)
 
     def cancel(self) -> None:
@@ -68,7 +71,7 @@ class DialogflowNLUProvider:
         try:
             self._dialogflow.send_message(StopListeningMessage(self._request_id))
         except Exception as e:
-            print("Dialogflow stop listening failed:", e)
+            logger.warning(f"Dialogflow stop listening failed: {e}")
 
     @staticmethod
     def _parameters_to_dict(query_result) -> dict:
@@ -87,7 +90,7 @@ class DialogflowNLUProvider:
         if message.response:
             recognition_result = message.response.recognition_result
             transcript = recognition_result.transcript
-            print("Transcript:", transcript)
+            logger.info(f"Transcript: {transcript}")
             on_interim = self._on_interim
             if on_interim is not None and transcript:
                 on_interim(transcript, bool(getattr(recognition_result, "is_final", False)))

@@ -1188,7 +1188,7 @@ Suspend dialog execution until a matching web input event arrives or until a tim
 
 #### `show_image`
 
-Display an image on the connected screen (browser / tablet). Accepts a local path relative to the static assets directory or a full URL.
+Display an image on the connected screen (browser / tablet). Accepts a full URL, or `assets/<path>` for a file in your project's assets folder.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1199,11 +1199,24 @@ Display an image on the connected screen (browser / tablet). Accepts a local pat
 { "type": "show_image", "src": "assets/images/robot_pet.png" }
 ```
 
+Pass the assets folder when you create the webserver. In this example, the image is `my_project/assets/images/robot_pet.png`:
+
+```python
+from sic_framework.services.webserver.webserver_service import Webserver
+from nardial.providers.screen.sic_adapter import SICScreenAdapter
+from nardial.providers.screen.webserver import screen_webserver_conf
+
+webserver = Webserver(conf=screen_webserver_conf(assets_root="my_project/assets", port=5000))
+screen = SICScreenAdapter(webserver=webserver)
+```
+
+The webserver (`run-webserver`) serves the folder at `/assets/`, so it must run on a computer that has the folder, in an environment where `nardial` is installed. Everyone who can reach the webserver can open the files in it. Other `WebserverConf` options, such as `cors_allowed_origins`, can be passed to `screen_webserver_conf()` too.
+
 ---
 
 #### `show_video`
 
-Display a video on the screen. Can accept a local file path or an embeddable URL (e.g. a YouTube embed link).
+Display a video on the screen. Accepts a video URL, or `assets/<path>` for a file in your project's assets folder (see `show_image`).
 
 | Field | Type | Required | Description |
 |---|---|---|---|

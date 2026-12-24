@@ -42,19 +42,18 @@ import sys
 from pathlib import Path
 
 from sic_framework.devices.desktop import Desktop
-from sic_framework.services.webserver.webserver_service import Webserver, WebserverConf
+from sic_framework.services.webserver.webserver_service import Webserver
 
 from nardial.providers.device.desktop import DesktopAdapter
 from nardial.providers.tts.null import NullTTSProvider
 from nardial.providers.nlu.written_keyword import WrittenKeywordNLUProvider
 from nardial.providers.screen.sic_adapter import SICScreenAdapter
+from nardial.providers.screen.webserver import screen_webserver_conf
 from nardial.conversation_agent import ConversationAgent
 from nardial.session_manager import SessionManager
 
-# Locate NarDialPy's built-in screen frontend (templates + static) using the
-# installed package path so this works for both editable and regular installs.
-import nardial.providers.screen as _screen_pkg
-_WEB_DIR = Path(_screen_pkg.__file__).parent / "web"
+# Images and videos: "assets/images/apple.jpg" in the dialog JSON is images/apple.jpg in this folder.
+assets_root = Path(__file__).parent / "assets"
 
 if __name__ == "__main__":
     # ── Device ────────────────────────────────────────────────────────────────
@@ -63,15 +62,9 @@ if __name__ == "__main__":
 
     # ── Screen provider ────────────────────────────────────────────────────────
     # The SIC Webserver must be running (run-webserver) before this line.
-    # WebserverConf tells it which HTML/CSS/JS to serve — pointing at the
-    # NarDialPy screen frontend bundled with the package.
-    webserver = Webserver(
-        conf=WebserverConf(
-            templates_dir=str(_WEB_DIR / "templates"),
-            static_dir=str(_WEB_DIR / "static"),
-            port=5000,
-        )
-    )
+    # screen_webserver_conf() tells it to serve the NarDialPy screen frontend bundled
+    # with the package, and the assets folder that the dialog JSON refers to.
+    webserver = Webserver(conf=screen_webserver_conf(assets_root=assets_root, port=5000))
     screen = SICScreenAdapter(webserver=webserver)
 
     # ── Agent ──────────────────────────────────────────────────────────────────

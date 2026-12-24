@@ -7,7 +7,8 @@ actually called.
 
 Wire-up summary
 ---------------
-1. Create a SIC ``Webserver`` connector externally (with ``WebserverConf``).
+1. Create a SIC ``Webserver`` connector externally, with ``screen_webserver_conf()``
+   (``nardial.providers.screen.webserver``) as its ``conf``.
 2. Pass it to ``SICScreenAdapter(webserver=...)``.
 3. Pass the adapter to ``ConversationAgent(screen_provider=...)``.
 4. ``SessionManager.run_async()`` automatically calls ``set_event_bus()`` so
@@ -33,10 +34,7 @@ other SIC consumers that may already subscribe to ``sic/transcript``.
 
 from __future__ import annotations
 
-import base64
 import logging
-import mimetypes
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -57,60 +55,23 @@ class SICScreenAdapter(ScreenProvider):
     webserver : Webserver
         An already-instantiated SIC ``Webserver`` connector.  The caller is
         responsible for its lifecycle (creation and teardown).
-    assets_root : str, optional
-        Path to a directory of static assets (e.g. images or videos) to serve.
+    assets_root : Path, optional
+        No longer used; pass it to ``screen_webserver_conf()`` instead.
     """
 
-    def __init__(self, webserver,  assets_root: Path = None) -> None:
+    def __init__(self, webserver, assets_root: Path = None) -> None:
         self._webserver = webserver
         self._bus: "EventBus | None" = None
         # Register the SIC callback immediately. If _bus is None when a click
         # arrives the event is dropped with a WARNING (see _on_button_clicked).
         self._webserver.register_callback(self._on_button_clicked)
 
-        # Path to a directory of static assets (e.g. images or videos) to serve.
-        self._assets_root = assets_root
-
-        # Resolve the package's bundled web/static directory.
-        try:
-            import nardial.providers.screen as _screen_pkg
-            self._static_dir = Path(_screen_pkg.__file__).parent / "web" / "static"
-        except Exception:
-            logger.exception("SICScreenAdapter: failed to determine package static dir")
-            self._static_dir = Path.cwd() / "static"
-
-        self._asset_link_dir = self._static_dir / "user_assets"
-        self._ensure_asset_symlink()
-
-    def _ensure_asset_symlink(self) -> None:
-        try:
-            if not self._assets_root:
-                return
-
-            if not self._assets_root.exists():
-                logger.warning("Asset root does not exist: %s", self._assets_root)
-                return
-
-            self._static_dir.mkdir(parents=True, exist_ok=True)
-
-            if self._asset_link_dir.exists() or self._asset_link_dir.is_symlink():
-                try:
-                    self._asset_link_dir.unlink()
-                except Exception:
-                    logger.exception("Failed to remove old asset link")
-
-            try:
-                self._asset_link_dir.symlink_to(
-                    self._assets_root,
-                    target_is_directory=True
-                )
-                self._asset_mode = "symlink"
-            except Exception:
-                logger.warning("Symlink failed; assets will not be served via /static")
-                self._asset_mode = "fallback"
-
-        except Exception:
-            logger.exception("Asset setup failed")
+        if assets_root is not None and getattr(
+                getattr(webserver, "_conf", None), "nardial_assets_dir", None) is None:
+            logger.warning(
+                "assets_root is not used by the screen provider anymore, so assets are not shown. Create the "
+                "webserver with Webserver(conf=screen_webserver_conf(assets_root=...)) from "
+                "nardial.providers.screen.webserver instead.")
 
     @staticmethod
     def _resolve_media_src(src: str) -> str:
@@ -125,8 +86,7 @@ class SICScreenAdapter(ScreenProvider):
 
         # Asset handling
         if src.startswith("assets/"):
-            relative = src[len("assets/"):]
-            return f"/static/user_assets/{relative}"
+            return f"/{src}"  # served by AssetsExtension
 
         # fallback: assume it's already a valid static path or malformed input
         return src
@@ -260,13 +220,4 @@ class SICScreenAdapter(ScreenProvider):
         self._send_screen({"type": "black"})
 
     async def close(self) -> None:
-        # Clean up any symlink created for the assets root.
-        if self._asset_mode == "symlink":
-            try:
-                self._asset_link_dir.unlink()
-            except Exception:
-                logger.exception("Failed to remove asset symlink")
-
-        # No other shutdown actions here; the webserver is owned by the caller.
-
-
+        """Nothing to release: the webserver is owned by the caller."""

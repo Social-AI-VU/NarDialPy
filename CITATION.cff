@@ -21,7 +21,7 @@ authors:
     family-names: Fayyad
     orcid: 'https://orcid.org/0009-0006-7324-1421'
     affiliation: Vrije Universiteit Amsterdam
-repository-code: 'https://github.com/Social-AI-VU/NarDialPy'
+repository-code: 'https://github.com/Social-AI-VU/nardial'
 abstract: >-
   NarDialPy is a Python package for building and running
   narrative-driven, structured dialog systems for social

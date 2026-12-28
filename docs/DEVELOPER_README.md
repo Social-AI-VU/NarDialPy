@@ -321,7 +321,7 @@ The transcript is also the session log, saved after every event. `SessionManager
 
 Periodic inserts continue on resume too. Their `dialog_start` has an `inserted_by` field (`"slot"` for a slot's own `periodic` option, `"agenda:<n>"` for the n-th agenda-wide insert), so `_finished_per_agenda_item()` does not count them as slot dialogs. `_insert_progress()` replays the events into an `InsertProgress` per insert (time and dialogs counted since the period started, inserts done, leaving out the time the session was stopped), from which `InsertState` continues: `min_inserts`/`max_inserts` hold for the whole session. An insert that was interrupted runs again.
 
-`save_participant_transcript()` keeps the sessions already on disk and replaces only those with the same `session_id` as an in-memory session; `truncate_from_session()` passes `keep_persisted=False` because it writes exactly the sessions it kept. `start_session()` numbers a new session after the persisted ones, so a new process gets `sess_0002` rather than reusing `sess_0001`. The in-memory `sessions` list itself still starts empty on init (see [issue #166](https://github.com/Social-AI-VU/NarDialPy/issues/166)).
+`save_participant_transcript()` keeps the sessions already on disk and replaces only those with the same `session_id` as an in-memory session; `truncate_from_session()` passes `keep_persisted=False` because it writes exactly the sessions it kept. `start_session()` numbers a new session after the persisted ones, so a new process gets `sess_0002` rather than reusing `sess_0001`. The in-memory `sessions` list itself still starts empty on init (see [issue #166](https://github.com/Social-AI-VU/nardial/issues/166)).
 
 ## Adding a New Move Type
 

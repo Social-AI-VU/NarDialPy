@@ -8,7 +8,7 @@ version = "0.5.2"
 description = "Nardial Dialog System"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "AGPL-3.0-only"
+license = "Apache-2.0"
 
 authors = [
   { name = "Mike Ligthart", email = "m.e.u.ligthart@vu.nl" }
@@ -49,7 +49,7 @@ markers = ["slow: takes minutes; only runs with -m slow, and before a release"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

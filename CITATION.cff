@@ -55,6 +55,6 @@ keywords:
   - large language models
   - Pepper
   - NAO
-license: AGPL-3.0
+license: Apache-2.0
 version: 0.3.3
 date-released: '2026-06-15'

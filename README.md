@@ -52,7 +52,7 @@ Recommended: [PyCharm](https://www.jetbrains.com/help/pycharm/installation-guide
 
 ### 2. Python
 
-- Version: **3.12**
+- Version: **3.12 or newer** (tested with 3.12, 3.13 and 3.14)
 - Download: https://www.python.org/downloads/release/python-3120/
 - ⚠️ Ensure Python is added to your system `PATH`
 

@@ -9,15 +9,17 @@ from sic_framework.services.datastore.redis_datastore import (
     VectorDBResultsMessage,
 )
 
+from nardial.redis_settings import redis_settings
+
 
 class RedisVectorStoreProvider:
     def __init__(
         self,
         embedding_model: str,
         openai_api_key: str | None = None,
-        host: str = "127.0.0.1",
-        port: int = 6379,
-        password: str = "changemeplease",
+        host: str | None = None,
+        port: int | None = None,
+        password: str | None = None,
         namespace: str = "nardial_rag",
         version: str = "v1",
         developer_id: int = 0,
@@ -38,10 +40,12 @@ class RedisVectorStoreProvider:
         self._override_existing = override_existing
         self._force_recreate_index = force_recreate_index
 
+        # Settings that are not given come from DB_IP, DB_PORT and DB_PASS.
+        settings = redis_settings()
         redis_conf = RedisDatastoreConf(
-            host=host,
-            port=port,
-            password=password,
+            host=settings["host"] if host is None else host,
+            port=settings["port"] if port is None else port,
+            password=settings["password"] if password is None else password,
             namespace=namespace,
             version=version,
             developer_id=developer_id,

@@ -1442,3 +1442,7 @@ python -m pytest -q                         # without the slow tests
 python -m pytest -q -m slow                 # only the slow tests (stopping and resuming with periodic inserts)
 python -m pytest -q -m "slow or not slow"   # everything
 ```
+
+## License
+
+NarDial has the [Apache License 2.0](LICENSE). Versions up to and including 0.5.2 have the AGPL-3.0 license. See [NOTICE](NOTICE) for included work of others.

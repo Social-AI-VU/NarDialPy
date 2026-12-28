@@ -1,0 +1,9 @@
+NarDial
+Copyright 2025-2026 Social AI at Vrije Universiteit Amsterdam and contributors
+
+Versions up to and including 0.5.2 were released under the AGPL-3.0 license.
+
+This repository includes work of others, with its own license:
+
+- src/nardial/providers/screen/web/static/socket.io.min.js: Socket.IO client, MIT license
+- conf/redis/redis-server.exe: Redis for Windows, see https://redis.io/legal/licenses

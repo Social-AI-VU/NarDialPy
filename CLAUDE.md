@@ -48,6 +48,7 @@ CI (`.github/workflows/publish.yml`) runs all tests, including the slow ones, on
 - **Work in a separate folder per task.** Leave the main checkout alone.
   - In the shared workspace with SIC and sic_applications (this repository is then in `main/` or `tasks/<name>/`), follow the `CLAUDE.md` of the workspace. Its `tools/task.py` makes the worktree, the environment and the copies of `conf/` files. Do not use `git worktree` directly.
   - With only this repository, use a git worktree on a branch from `origin/main`. If the virtual environment was installed from the main checkout, set `PYTHONPATH=src` when running tests or scripts in the worktree. Otherwise they silently run the main checkout's code. Gitignored files such as `conf/` are only in the main checkout.
+- **Keep shared settings the same.** `conf/.example_env` and `conf/redis` are also in [sic-app-template](https://github.com/Social-AI-VU/sic-app-template), where new projects start. Change them there first, and then here.
 - **Make live testing easy.** When a change depends on a robot, microphone or live service, write a script for it and give short, step-by-step instructions: what to start, what to run, what to do, and what a good result looks like. The script should check what it can by itself. `examples/live_test_turn_taking.py` is an example.
 
 ## Architecture

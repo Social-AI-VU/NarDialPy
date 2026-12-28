@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Optional
 import json
 import logging
 
+from nardial.redis_settings import redis_settings
+
 logger = logging.getLogger(__name__)
 
 # Attempt to import the SIC Redis datastore message classes and client used by the demo.
@@ -90,9 +92,7 @@ class UserModel:
             if not _HAS_REDIS_DS:
                 raise RuntimeError(f"SIC's Redis datastore could not be imported: {_import_error}")
             conf = RedisDatastoreConf(
-                host="127.0.0.1",
-                port=6379,
-                password="changemeplease",
+                **redis_settings(),
                 namespace="usermodel",
                 version="v1",
                 developer_id=0,

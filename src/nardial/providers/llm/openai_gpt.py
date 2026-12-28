@@ -23,5 +23,5 @@ class OpenAIGPTProvider(SICLLMProvider):
         self._llm = GPT(conf=GPTConf(openai_key=key))
         self._llm.logger.warning(
             "OpenAIGPTProvider is deprecated and will not work with SIC 3.0. Use SICLLMProvider and run-llm. "
-            "What to change: https://github.com/Social-AI-VU/NarDialPy#choosing-an-llm"
+            "What to change: https://github.com/Social-AI-VU/nardial#choosing-an-llm"
         )

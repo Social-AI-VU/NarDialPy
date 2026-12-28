@@ -1,1 +1,3 @@
 OPENAI_API_KEY=""
+DB_IP=127.0.0.1
+DB_PASS=changemeplease

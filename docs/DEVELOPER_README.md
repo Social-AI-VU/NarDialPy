@@ -307,7 +307,7 @@ It stores:
 
 Participant transcripts are written under `participants/<participant_id>.json` in the current working directory by default. When a `participant_id` is provided, continuity is restored through `UserModel` and saved back at the end of the session.
 
-With `persist_state=False` nothing is written to `participants/` and `UserModel` does not use SIC's Redis datastore component; with `use_redis_datastore=False` only the latter. Neither affects SIC's Redis pub/sub connection. `UserModel` tries to connect to the datastore once per process: after a failure, `user_model._datastore_failed` keeps later sessions from waiting for the timeout again. With `require_redis_datastore=True` it always tries, and raises a `RuntimeError` if connecting, reading or a first write fails.
+With `persist_state=False` nothing is written to `participants/` and `UserModel` does not use SIC's Redis datastore component; with `use_redis_datastore=False` only the latter. Neither affects SIC's Redis pub/sub connection. `UserModel` connects with `DB_IP`, `DB_PORT` and `DB_PASS` (see `redis_settings.py`), like SIC itself. It tries to connect to the datastore once per process: after a failure, `user_model._datastore_failed` keeps later sessions from waiting for the timeout again. With `require_redis_datastore=True` it always tries, and raises a `RuntimeError` if connecting, reading or a first write fails.
 
 SIC's datastore component sends no reply when Redis reports an error, so `UserModel` notices a failed request by its timeout (`_REQUEST_TIMEOUT`). After a failure it logs a warning, reads only from its cache until a write succeeds, and sends the values in `_unsaved` again with every next write. If the first read failed, `save_continuity()` adds to the stored completed dialogs and topics instead of overwriting them.
 
@@ -321,7 +321,7 @@ The transcript is also the session log, saved after every event. `SessionManager
 
 Periodic inserts continue on resume too. Their `dialog_start` has an `inserted_by` field (`"slot"` for a slot's own `periodic` option, `"agenda:<n>"` for the n-th agenda-wide insert), so `_finished_per_agenda_item()` does not count them as slot dialogs. `_insert_progress()` replays the events into an `InsertProgress` per insert (time and dialogs counted since the period started, inserts done, leaving out the time the session was stopped), from which `InsertState` continues: `min_inserts`/`max_inserts` hold for the whole session. An insert that was interrupted runs again.
 
-`save_participant_transcript()` keeps the sessions already on disk and replaces only those with the same `session_id` as an in-memory session; `truncate_from_session()` passes `keep_persisted=False` because it writes exactly the sessions it kept. `start_session()` numbers a new session after the persisted ones, so a new process gets `sess_0002` rather than reusing `sess_0001`. The in-memory `sessions` list itself still starts empty on init (see [issue #166](https://github.com/Social-AI-VU/NarDialPy/issues/166)).
+`save_participant_transcript()` keeps the sessions already on disk and replaces only those with the same `session_id` as an in-memory session; `truncate_from_session()` passes `keep_persisted=False` because it writes exactly the sessions it kept. `start_session()` numbers a new session after the persisted ones, so a new process gets `sess_0002` rather than reusing `sess_0001`. The in-memory `sessions` list itself still starts empty on init (see [issue #166](https://github.com/Social-AI-VU/nardial/issues/166)).
 
 ## Adding a New Move Type
 

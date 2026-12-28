@@ -7,6 +7,7 @@ from nardial.agenda.session_plan import SessionPlan, SessionTemplate
 from nardial.controls import SessionControl
 from nardial.conversation_state import ConversationState, session_completed
 from nardial.session_manager import SessionManager
+from nardial.user_model import UserModel
 
 GREETING_DOC = {
     "id": "greeting_1",
@@ -712,6 +713,23 @@ def test_persist_state_off_stores_nothing(tmp_path, monkeypatch, make_mock_agent
     assert list(workdir.iterdir()) == []
     datastore.assert_not_called()
     assert manager.conversation_state.completed_dialogs == ["greeting_1"]
+
+
+def test_user_model_uses_the_redis_settings(monkeypatch):
+    """With wrong settings the user model is only kept in memory, with just a warning."""
+    conf = Mock()
+    monkeypatch.setattr("nardial.user_model._HAS_REDIS_DS", True)
+    monkeypatch.setattr("nardial.user_model._datastore_failed", False)
+    monkeypatch.setattr("nardial.user_model.RedisDatastoreConf", conf)
+    monkeypatch.setattr("nardial.user_model.RedisDatastore", Mock())
+    monkeypatch.setenv("DB_IP", "192.168.0.10")
+    monkeypatch.setenv("DB_PORT", "6400")
+    monkeypatch.setenv("DB_PASS", "another password")
+
+    UserModel()
+
+    used = conf.call_args.kwargs
+    assert (used["host"], used["port"], used["password"]) == ("192.168.0.10", 6400, "another password")
 
 
 def test_require_redis_datastore_stops_at_the_start(tmp_path, monkeypatch, make_mock_agent):

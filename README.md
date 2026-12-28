@@ -99,11 +99,24 @@ Pepper and NAO are included in the base SIC package.
 ### 5. Configure Credentials
  * Create a `conf` folder at the root of your project.
  * Create a Google cloud project (for Dialogflow and google-tts services) and save the generated keyfile to `conf/google/google_keyfile.json`. Instructions [here](https://socialrobotics.atlassian.net/wiki/spaces/CBSR/pages/2205155343/Getting+a+google+dialogflow+key).
- * For an LLM of OpenAI, create an OpenAI account, and generate an [API key](https://developers.openai.com/api/docs/quickstart) and save it to `conf/.env` with the following content:
+ * Copy [`conf/.example_env`](conf/.example_env) to `conf/.env`. This file holds your keys and the Redis settings. If you installed NarDial with `pip`, create `conf/.env` with this content:
 ```bash
-OPENAI_API_KEY="your key"
+OPENAI_API_KEY=""
+DB_IP=127.0.0.1
+DB_PASS=changemeplease
 ```
-   See [Choosing an LLM](#choosing-an-llm) for other providers.
+ * For an LLM of OpenAI, create an OpenAI account, generate an [API key](https://developers.openai.com/api/docs/quickstart) and fill it in as `OPENAI_API_KEY` in `conf/.env`. See [Choosing an LLM](#choosing-an-llm) for other providers.
+ * Change `DB_IP` and `DB_PASS` only if your Redis server runs on another computer or has another password. For another port than 6379, add `DB_PORT`. SIC, the user model and `RedisVectorStoreProvider` all use these settings.
+
+NarDial does not read `conf/.env` by itself. Load it at the top of your program, before you create a device:
+
+```python
+from dotenv import load_dotenv
+
+load_dotenv("conf/.env")
+```
+
+Services such as `run-llm` do not read it either. If you change the Redis settings, also set them as environment variables in the terminals where you start the services.
 
 > ⚠️ Never commit credential files to version control.
 

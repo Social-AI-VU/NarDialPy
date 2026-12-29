@@ -138,6 +138,14 @@ run-google-tts
 run-llm
 ```
 
+To save the user model, so that a participant's data is there in the next session, also start the datastore service of SIC:
+
+```bash
+run-redis --skip-docker
+```
+
+It uses the Redis server that you started above. Without this service, the user model is only kept in memory, and you see a warning. See [`require_redis_datastore`](#storing-session-data) to stop at the start instead.
+
 #### Using a robot
 
 A robot must be able to reach Redis on your computer. By default, Redis only accepts connections from your computer itself.

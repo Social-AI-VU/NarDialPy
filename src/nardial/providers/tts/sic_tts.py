@@ -1,0 +1,81 @@
+import logging
+from contextlib import contextmanager
+from threading import Event, Lock
+
+from sic_framework.core.message_python2 import SICFailureMessage
+
+from nardial.providers.device import DeviceAdapter
+from nardial.providers.tts import TTSProvider, _amplify_audio, _read_wav_bytes
+from nardial.providers.tts.cacher import TTSCacher
+
+logger = logging.getLogger(__name__)
+
+
+class SICTTSProvider(TTSProvider):
+    """
+    What the TTS providers that use a SIC speech service have in common: caching, cancelling and failures.
+
+    A subclass sets ``self._tts`` to its SIC connector. Its ``speak()`` does everything inside
+    ``with self._speaking() as stop`` and calls :meth:`_say_chunk` for each piece of text.
+
+    Args:
+        device (DeviceAdapter): Plays the audio.
+        tts_cacher (TTSCacher): Stores the audio. By default in the folder ``tts_cache``.
+        timeout (float): Seconds to wait for the audio of one request. After that the request counts as failed.
+    """
+
+    # Part of the cache key. Raise it when older cached audio must not be used anymore.
+    CACHE_KEY_VERSION = 2
+
+    def __init__(self, device: DeviceAdapter, tts_cacher: TTSCacher = None, timeout: float = 10.0):
+        self._device = device
+        self._tts_cacher = tts_cacher or TTSCacher()
+        self._timeout = timeout
+        self._speak_lock = Lock()
+        self._stop = Event()
+
+    def cancel(self) -> None:
+        """Stop the latest ``speak`` call. Audio that is already playing finishes, but nothing new starts."""
+        self._stop.set()
+
+    @contextmanager
+    def _speaking(self):
+        """Wait until the previous ``speak`` call has ended, and give this one its own stop flag."""
+        # Set before waiting for the lock, so that cancel() also reaches a call that is still waiting.
+        stop = self._stop = Event()
+        with self._speak_lock:
+            yield stop
+
+    def _request_speech(self, request):
+        """Return the reply with the audio, or None when the request failed. The error is logged."""
+        try:
+            reply = self._tts.request(request, timeout=self._timeout)
+        except TimeoutError:
+            logger.error("No speech within %s seconds, skipping: %r", self._timeout, request.text)
+            return None
+        if isinstance(reply, SICFailureMessage):
+            logger.error("Speech request failed, skipping: %r. %s", request.text, reply.message)
+            return None
+        if reply is None or not reply.waveform:
+            logger.error("Speech request returned no audio, skipping: %r", request.text)
+            return None
+        return reply
+
+    def _say_chunk(self, tts_key: str, request, stop: Event, amplified: bool, always_regenerate: bool) -> bool:
+        """Play one piece of text, from the cache if possible. Return False when the rest must not be spoken."""
+        if stop.is_set():
+            return False
+        cached_path = None if always_regenerate else self._tts_cacher.load_audio_file(tts_key)
+        if cached_path:
+            audio, sample_rate = _read_wav_bytes(cached_path)
+        else:
+            reply = self._request_speech(request)
+            if reply is None:
+                return False
+            audio, sample_rate = reply.waveform, reply.sample_rate
+            # Before amplifying, and also after a cancel: the sentence is usually repeated after a pause.
+            self._tts_cacher.save_audio_file(tts_key, audio, sample_rate)
+        if stop.is_set():
+            return False
+        self._device.play_audio_bytes(_amplify_audio(audio) if amplified else audio, sample_rate)
+        return True

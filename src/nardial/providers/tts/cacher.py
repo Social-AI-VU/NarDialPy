@@ -1,6 +1,5 @@
 import hashlib
 import os
-import string
 import wave
 from json import dumps, load, dump
 
@@ -33,7 +32,8 @@ class TTSCacher:
         """
         Normalize text for consistent cache key generation.
 
-        This includes lowercasing, trimming whitespace, and removing punctuation.
+        Only trims the outer whitespace. Capitals and punctuation change how a sentence sounds, so
+        "You are coming?" and "You are coming." need their own audio.
 
         Args:
             text (str): Input text.
@@ -41,9 +41,7 @@ class TTSCacher:
         Returns:
             str: Normalized text.
         """
-        text = text.strip().lower()
-        text = text.translate(str.maketrans("", "", string.punctuation))
-        return text
+        return text.strip()
 
     def make_tts_key(self, payload: dict) -> str:
         """

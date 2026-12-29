@@ -275,6 +275,13 @@ Providers are protocol-based adapters. Each provider role has a small required i
 
 Providers should hide service-specific details. The rest of the runtime should only rely on the protocol methods.
 
+**TTS providers with a SIC speech service** extend `SICTTSProvider` (`providers/tts/sic_tts.py`). It handles what they have in common:
+
+- `speak()` runs in a worker thread that a pause cannot stop. Each call therefore has its own stop flag, which `cancel()` sets. The flag is checked before each request and before each playback.
+- A lock around the whole `speak()` makes a new sentence wait until the cancelled one has ended.
+- A failed request (`SICFailureMessage`, `TimeoutError` or no audio) is logged and ends `speak()` without an exception. Nothing is cached.
+- The cache holds the original audio. It is amplified when it is played. Raise `CACHE_KEY_VERSION` when older cached audio must not be used anymore.
+
 ## Screen Assets
 
 `run-webserver` runs in its own process and only knows what is in the `WebserverConf` it receives. `screen_webserver_conf(assets_root=...)` (`providers/screen/webserver.py`) stores the assets folder in that conf and adds `AssetsExtension` to its `extensions`. SIC loads the extension in the webserver process, where it serves the folder at `/assets/<path>`. `SICScreenAdapter` turns `assets/...` in a dialog into `/assets/...`.

@@ -25,6 +25,14 @@ if "sic_framework" not in sys.modules:
             return None
 
     sic_app_module.SICApplication = SICApplication
+
+    class SICFailureMessage:
+        def __init__(self, message=""):
+            self.message = message
+
+    messages_module = ModuleType("sic_framework.core.message_python2")
+    messages_module.SICFailureMessage = SICFailureMessage
+
     core_module.sic_logging = sic_logging_module
     core_module.sic_application = sic_app_module
 
@@ -32,6 +40,7 @@ if "sic_framework" not in sys.modules:
     sys.modules["sic_framework.core"] = core_module
     sys.modules["sic_framework.core.sic_logging"] = sic_logging_module
     sys.modules["sic_framework.core.sic_application"] = sic_app_module
+    sys.modules["sic_framework.core.message_python2"] = messages_module
 
 from nardial.providers.nlu import NLUResult
 

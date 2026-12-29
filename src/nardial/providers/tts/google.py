@@ -1,11 +1,12 @@
 import json
 import logging
 
+from sic_framework.core.message_python2 import SICFailureMessage
 from sic_framework.services.google_tts.google_tts import GetSpeechRequest, Text2Speech, Text2SpeechConf
 
 from nardial.providers.device import DeviceAdapter
-from nardial.providers.tts import TTSProvider, _amplify_audio, _read_wav_bytes
 from nardial.providers.tts.cacher import TTSCacher
+from nardial.providers.tts.sic_tts import SICTTSProvider
 
 logger = logging.getLogger(__name__)
 
@@ -25,23 +26,27 @@ class GoogleTTSConf:
         self.google_tts_voice_gender = google_tts_voice_gender
 
 
-class GoogleTTSProvider(TTSProvider):
+class GoogleTTSProvider(SICTTSProvider):
     def __init__(self, conf: GoogleTTSConf, device: DeviceAdapter, keyfile_path: str,
-                 tts_cacher: TTSCacher = None):
+                 tts_cacher: TTSCacher = None, timeout: float = 10.0):
+        super().__init__(device, tts_cacher, timeout)
         self._conf = conf
-        self._device = device
-        self._tts_cacher = tts_cacher or TTSCacher()
 
         google_tts_conf = Text2SpeechConf(
             keyfile_json=json.load(open(keyfile_path)),
             speaking_rate=conf.speaking_rate,
         )
         self._tts = Text2Speech(conf=google_tts_conf)
-        init_reply = self._tts.request(GetSpeechRequest(
-            text="I am initializing",
-            voice_name=conf.google_tts_voice_name,
-            ssml_gender=conf.google_tts_voice_gender,
-        ))
+        try:
+            init_reply = self._tts.request(GetSpeechRequest(
+                text="I am initializing",
+                voice_name=conf.google_tts_voice_name,
+                ssml_gender=conf.google_tts_voice_gender,
+            ), timeout=timeout)
+        except TimeoutError as e:
+            raise RuntimeError(f"Google TTS did not start: no answer within {timeout} seconds") from e
+        if isinstance(init_reply, SICFailureMessage):
+            raise RuntimeError(f"Google TTS did not start: {init_reply.message}")
         self._sample_rate = init_reply.sample_rate
         logger.info('Google TTS activated')
 
@@ -67,40 +72,22 @@ class GoogleTTSProvider(TTSProvider):
         speaking_rate = voice_settings.get("speaking_rate", self._conf.speaking_rate)
         voice_name = voice_settings.get("voice_name", voice_settings.get("google_tts_voice_name", self._conf.google_tts_voice_name))
         voice_gender = voice_settings.get("gender", voice_settings.get("google_tts_voice_gender", self._conf.google_tts_voice_gender))
-        payload = {
+        tts_key = self._tts_cacher.make_tts_key({
+            "key_version": self.CACHE_KEY_VERSION,
             "text": self._tts_cacher.normalize_text(text),
             "tts_service": "GOOGLE",
             "speaking_rate": speaking_rate,
             "voice_name": voice_name,
             "voice_gender": voice_gender,
-        }
-        tts_key = self._tts_cacher.make_tts_key(payload)
-        cached_path = self._tts_cacher.load_audio_file(tts_key)
-
-        if not always_regenerate and cached_path:
-            audio, sample_rate = _read_wav_bytes(cached_path)
-            if amplified:
-                audio = _amplify_audio(audio)
-            self._device.play_audio_bytes(audio, sample_rate)
-            return
-
-        reply = self._tts.request(GetSpeechRequest(
+        })
+        request = GetSpeechRequest(
             text=text,
             voice_name=voice_name,
             ssml_gender=voice_gender,
             speaking_rate=speaking_rate,
-        ))
-        audio_bytes = reply.waveform
-        sample_rate = reply.sample_rate
-
-        if audio_bytes and amplified:
-            audio_bytes = _amplify_audio(audio_bytes)
-
-        self._device.play_audio_bytes(audio_bytes, sample_rate)
-        self._tts_cacher.save_audio_file(tts_key, audio_bytes, sample_rate)
+        )
+        with self._speaking() as stop:
+            self._say_chunk(tts_key, request, stop, amplified, always_regenerate)
 
     def close(self) -> None:
-        pass
-
-    def cancel(self) -> None:
         pass

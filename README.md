@@ -275,6 +275,22 @@ The [SIC documentation](https://social-ai-vu.github.io/social-interaction-cloud/
 
 ---
 
+### Speech: time limit, failures and cached audio
+
+`GoogleTTSProvider` and `ElevenLabsTTSProvider` wait at most 10 seconds for the audio of one request. Change this with `timeout`:
+
+```python
+tts = ElevenLabsTTSProvider(conf=tts_conf, device=device, timeout=5)
+```
+
+- When a request fails or takes too long, the error is logged. The robot skips the rest of that text and the session continues. The skipped text is still in the transcript.
+- When Google Text-to-Speech cannot start, for example because of a wrong key, `GoogleTTSProvider(...)` raises a `RuntimeError` with the reason.
+- After a pause, the piece of audio that is playing finishes and nothing new starts. The sentence is spoken again when the session continues.
+
+Audio is saved in the folder `tts_cache`, so the same sentence is only paid for once. A sentence gets new audio when its text, including capitals and punctuation, or its voice settings change. For ElevenLabs, `stability` counts too.
+
+---
+
 ### Local Whisper
 
 `LocalWhisperNLUProvider` stops listening when it hears a pause. Set `phrase_time_limit` to also stop after a number of seconds of speech, for example in a noisy room (default: no limit):

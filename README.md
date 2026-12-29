@@ -82,7 +82,7 @@ pip install nardial
 | `google-tts` | Google Cloud Text-to-Speech | `pip install "nardial[google-tts]"` |
 | `elevenlabs` | ElevenLabs Text-to-Speech | `pip install "nardial[elevenlabs]"` |
 | `dialogflow` | Google Dialogflow NLU | `pip install "nardial[dialogflow]"` |
-| `llm` | LLMs of OpenAI, Google, Hugging Face, or your own server | `pip install "nardial[llm]"` |
+| `llm` | LLMs of OpenAI, Google, Mistral, Hugging Face, or your own server | `pip install "nardial[llm]"` |
 | `llm-anthropic` | The same, plus the Claude models of Anthropic | `pip install "nardial[llm-anthropic]"` |
 | `openai` | Deprecated, use `llm`. For applications that use `OpenAIGPTProvider` | `pip install "nardial[openai]"` |
 | `all` | All of the above, except `llm-anthropic` | `pip install "nardial[all]"` |
@@ -277,6 +277,9 @@ conf = LLMConf(provider="anthropic", model="claude-haiku-5-5", reasoning_effort=
 # Google. Not for applications for people under 18.
 conf = LLMConf(provider="google", model="gemini-3.5-flash-lite", reasoning_effort="minimal", api_key=environ["GEMINI_API_KEY"])
 
+# Mistral. Use "mistral-eu" to have the requests processed in the EU and EFTA countries.
+conf = LLMConf(provider="mistral", model="mistral-small-2603", reasoning_effort="none", api_key=environ["MISTRAL_API_KEY"])
+
 # A model on a machine in the lab
 conf = LLMConf(provider="local", model="gemma4")
 
@@ -284,7 +287,7 @@ llm = SICLLMProvider(conf=conf, timeout=20)
 ```
 
 - For a service on another machine, add its address: `SICLLMProvider(conf=conf, ip="192.168.0.10")`.
-- Many models reason before they answer, which is slow in a conversation. `reasoning_effort="none"` turns that off for OpenAI and Anthropic, if the model allows it.
+- Many models reason before they answer, which is slow in a conversation. `reasoning_effort="none"` turns that off for OpenAI, Anthropic and Mistral, if the model allows it.
 - The terms of Google do not allow its Gemini models in an application for people under 18, so do not use them with children. In Europe you also need a key of the paid service. For Gemini 3 and Gemini 4 models, use `reasoning_effort="minimal"`. `"none"` gives an error.
 - An answer has at most 100 tokens. Set `max_tokens` in `LLMConf` if the robot has to say more, or if the model reasons.
 

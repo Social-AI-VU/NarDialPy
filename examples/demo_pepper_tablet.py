@@ -14,13 +14,15 @@ Setup
 
        pip install "nardial[webserver]"
 
-2. Start Redis in a separate terminal:
+2. Start Redis in a separate terminal. Pepper must be able to reach it, so it accepts connections
+   from the network. Choose your own password first, see "Using a robot" in the README. This demo
+   does not load conf/.env, so also set DB_PASS in the terminals of steps 3 and 4:
 
        # Windows
-       conf/redis/redis-server.exe conf/redis/redis.conf
+       conf/redis/redis-server.exe conf/redis/redis.conf --bind 0.0.0.0
 
        # macOS / Linux
-       redis-server conf/redis/redis.conf
+       redis-server conf/redis/redis.conf --bind 0.0.0.0
 
 3. Start the SIC webserver in another separate terminal:
 

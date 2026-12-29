@@ -20,6 +20,10 @@ Needed: a Google key for Dialogflow and Text-to-Speech, and in separate terminal
     run-dialogflow
     run-google-tts
     run-voice-detection         (not needed with --no-vad)
+
+For NAO and Pepper, add --bind 0.0.0.0 to the Redis command. Choose your own password first, see
+"Using a robot" in the README. This script does not load conf/.env, so also set DB_PASS in its
+terminal and in those of the services.
 =========================
 """
 import argparse

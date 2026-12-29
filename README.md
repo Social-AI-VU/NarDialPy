@@ -116,7 +116,7 @@ from dotenv import load_dotenv
 load_dotenv("conf/.env")
 ```
 
-Services such as `run-llm` do not read it either. If you change the Redis settings, also set them as environment variables in the terminals where you start the services.
+Services such as `run-llm` do not read it by themselves either. Give them the file with `--env-file`, for example `run-llm --env-file conf/.env`. They need this when you change the Redis settings.
 
 > ⚠️ Never commit credential files to version control.
 
@@ -137,6 +137,25 @@ run-dialogflow
 run-google-tts
 run-llm
 ```
+
+To save the user model, so that a participant's data is there in the next session, also start the datastore service of SIC:
+
+```bash
+run-redis --skip-docker
+```
+
+It uses the Redis server that you started above. Without this service, the user model is only kept in memory, and you see a warning. See [`require_redis_datastore`](#storing-session-data) to stop at the start instead.
+
+#### Using a robot
+
+A robot must be able to reach Redis on your computer. By default, Redis only accepts connections from your computer itself.
+
+1. Choose your own password, because the default password is public. Set it as `DB_PASS` in `conf/.env` and as `requirepass` in `conf/redis/redis.conf`.
+2. Add `--bind 0.0.0.0` to the command that starts Redis, for example: `redis-server conf/redis/redis.conf --bind 0.0.0.0`
+3. Start the services with your settings, for example: `run-llm --env-file conf/.env`
+4. Load `conf/.env` in your program before you create the robot, as shown in step 5.
+
+Only do this on a network that you trust. See [Connection settings](https://social-ai-vu.github.io/social-interaction-cloud/architecture/connection_settings.html) for the firewall, Docker and Redis on another computer.
 
 ---
 

@@ -40,7 +40,7 @@ Typical use case:
 - The conversation is broken into named dialog blocks (greeting, story, chitchat, goodbye) authored in JSON.
 - Python code wires up the device, credentials, and agenda — the JSON drives the actual content and branching.
 
-Additional community demos are in the [SIC Applications repository](https://github.com/Social-AI-VU/sic_applications/tree/main/demos/nardial).
+Additional community demos are in the [SIC demos repository](https://github.com/Social-AI-VU/sic-demos/tree/main/demos/nardial).
 
 ---
 
@@ -1466,7 +1466,7 @@ Ready-to-run demos are included in the `examples/` directory:
 * Demo 7 — Keyword Shortcut (`demo_keyword_shortcut.py`): Asks Dutch (or `--english`) yes/no and option questions and prints how fast each answer is accepted; run it with and without `--no-shortcut` to compare (see [Keyword shortcut for short answers](#keyword-shortcut-for-short-answers)); add `--vad` to also try [VAD end-of-speech detection](#end-of-speech-detection-vad), including on an open question
 * Demo 8 — Periodic Insert (`demo_periodic_insert.py`): A one-minute riddle round with a short joke inserted every 20 seconds, using the slot's `"periodic"` option; a commented-out alternative inserts them across the whole agenda with `SessionManager(inserts=[...])` (see "Inserting a dialog periodically" in the [Agenda System Guide](docs/AGENDA_SYSTEM_GUIDE.md))
 
-You can find additional demos in the [SIC Applications repository](https://github.com/Social-AI-VU/sic_applications/tree/main/demos/nardial)
+You can find additional demos in the [SIC demos repository](https://github.com/Social-AI-VU/sic-demos/tree/main/demos/nardial)
 
 ---
 

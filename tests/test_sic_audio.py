@@ -1,4 +1,4 @@
-"""Audio streams of the DesktopAdapter, with fake speakers."""
+"""Audio streams of the device adapters that extend SICAudioStreaming, with fake speakers."""
 import importlib
 import sys
 import threading
@@ -58,19 +58,22 @@ def speakers():
     return FakeSpeakers()
 
 
-@pytest.fixture
-def adapter(monkeypatch, speakers):
-    for name, value in {"AudioChunkMessage": AudioChunkMessage, "StopAudioMessage": StopAudioMessage,
+@pytest.fixture(params=[("desktop", "Desktop", "DesktopAdapter"),
+                        ("reachy_mini", "ReachyMiniDevice", "ReachyMiniAdapter")], ids=["desktop", "reachy_mini"])
+def adapter(request, monkeypatch, speakers):
+    name, device_class, adapter_class = request.param
+    for message, value in {"AudioChunkMessage": AudioChunkMessage, "StopAudioMessage": StopAudioMessage,
                         "AudioRequest": SimpleNamespace,
                         "AudioPlaybackMessage": SimpleNamespace(STARTED="started")}.items():
-        monkeypatch.setattr(messages, name, value, raising=False)
-    desktop = ModuleType("sic_framework.devices.desktop")
-    desktop.Desktop = object
+        monkeypatch.setattr(messages, message, value, raising=False)
+    device = ModuleType(f"sic_framework.devices.{name}")
+    setattr(device, device_class, object)
     monkeypatch.setitem(sys.modules, "sic_framework.devices", ModuleType("sic_framework.devices"))
-    monkeypatch.setitem(sys.modules, desktop.__name__, desktop)
-    monkeypatch.delitem(sys.modules, "nardial.providers.device.desktop", raising=False)
-    module = importlib.import_module("nardial.providers.device.desktop")
-    adapter = module.DesktopAdapter(SimpleNamespace(speakers=speakers))
+    monkeypatch.setitem(sys.modules, device.__name__, device)
+    for module in ("sic_audio", name):
+        monkeypatch.delitem(sys.modules, f"nardial.providers.device.{module}", raising=False)
+    module = importlib.import_module(f"nardial.providers.device.{name}")
+    adapter = getattr(module, adapter_class)(SimpleNamespace(speakers=speakers))
     adapter.setup(Mock())
     return adapter
 

@@ -86,8 +86,8 @@ class GoogleTTSProvider(SICTTSProvider):
             ssml_gender=voice_gender,
             speaking_rate=speaking_rate,
         )
-        with self._speaking() as stop:
-            self._say_chunk(tts_key, request, stop, amplified, always_regenerate)
+        with self._speaking() as speech:
+            self._say_chunk(tts_key, request, speech, amplified, always_regenerate)
 
     def close(self) -> None:
         pass

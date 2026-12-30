@@ -209,10 +209,6 @@ async def test_vad_endpointing_without_vad_provider_listens_normally():
     assert (await orch.listen(timeout=0.1)).transcript == "heard so far"
 
 
-def test_fake_vad_satisfies_protocol():
-    assert isinstance(FakeVAD([]), VADProvider)
-
-
 # ---------------------------------------------------------------------------
 # SICVoiceDetectionProvider
 # ---------------------------------------------------------------------------

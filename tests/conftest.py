@@ -110,7 +110,7 @@ def make_mock_agent():
         agent.ask_yesno = AsyncMock(side_effect=yesno_effect) if ask_yes_no_side_effect is not None else AsyncMock(return_value='no')
         agent.ask_options = AsyncMock(side_effect=options_effect) if ask_options_side_effect is not None else AsyncMock(return_value=None)
         agent.say = AsyncMock()
-        agent.play_audio = Mock()
+        agent.play_audio_async = AsyncMock()
         agent.play_motion_sequence = Mock()
         agent.play_animation = Mock()
         orchestrator = Mock()

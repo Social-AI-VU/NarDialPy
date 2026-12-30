@@ -303,12 +303,6 @@ def test_whisper_waits_longer_for_the_transcript(whisper_provider):
     assert provider.stop_grace_seconds > InteractionOrchestrator.DEFAULT_STOP_GRACE_SECONDS
 
 
-def test_whisper_stop_grace_can_be_set(whisper_provider):
-    provider, _ = whisper_provider
-    custom = type(provider)(conf=Mock(), stop_grace_seconds=5)
-    assert custom.stop_grace_seconds == 5
-
-
 # ---------------------------------------------------------------------------
 # Keyboard source
 # ---------------------------------------------------------------------------

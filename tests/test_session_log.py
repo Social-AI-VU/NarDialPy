@@ -200,7 +200,7 @@ async def test_robot_speech_is_logged_with_its_character():
     md, agent = _dialog_with_agent(last_nlu_result=None, last_attempts=[])
     md.characters = {"eddy": {"voice_settings": {"voice_id": "x"}}}
     agent.ask_open = AsyncMock(return_value=None)
-    agent.play_audio = Mock()
+    agent.play_audio_async = AsyncMock()
 
     await md._dispatch_move({"type": "say", "text": "Hello", "character": "eddy"})
     await md._dispatch_move({"type": "say", "text": "Hi"})

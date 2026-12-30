@@ -38,19 +38,19 @@ from nardial.interaction_orchestrator import InteractionConfig
 from nardial.providers.device.desktop import DesktopAdapter
 from nardial.providers.nlu.written_keyword import WrittenKeywordNLUProvider
 from nardial.providers.tts.cacher import TTSCacher
-from nardial.providers.tts.elevenlabs import ElevenLabsTTSConf, ElevenLabsTTSProvider
 
 SENTENCES = ["Je komt morgen?", "Je komt morgen.", "Het hek is 3,5 meter hoog.", "Heb je zo'n foto van Oma's huis?"]
 LONG_TEXT = ("Dit is het eerste stuk van een lang verhaal. Nu komt het tweede stuk van het verhaal. "
              "Daarna komt het derde stuk. En dit is het laatste stuk van het verhaal.")
 PAUSE_SECONDS = 8
+STOP_SECONDS = 0.5  # the sound must have stopped this soon after a pause
 
 
 class Recorder:
-    """Remembers when text was requested and audio was played, and which errors were logged."""
+    """Remembers when text was requested, when audio started and ended, and which errors were logged."""
 
     def __init__(self, tts, device):
-        self.requested, self.played, self.errors = [], [], []
+        self.requested, self.played, self.ended, self.errors = [], [], [], []
         request, play = tts._tts.request, device.play_audio_bytes
 
         def record_request(message, **kwargs):
@@ -60,6 +60,7 @@ class Recorder:
         def record_play(audio, sample_rate):
             self.played.append(time.monotonic())
             play(audio, sample_rate)
+            self.ended.append(time.monotonic())
 
         tts._tts.request, device.play_audio_bytes = record_request, record_play
         handler = logging.Handler(logging.ERROR)
@@ -67,12 +68,16 @@ class Recorder:
         logging.getLogger("nardial.providers.tts").addHandler(handler)
 
     def clear(self):
-        for events in (self.requested, self.played, self.errors):
+        for events in (self.requested, self.played, self.ended, self.errors):
             events.clear()
 
 
-async def run_steps(agent, recorder):
-    """Do the three steps; returns what was not as expected."""
+async def run_steps(agent, recorder, pieces, wrong_voice):
+    """Do the three steps; returns what was not as expected. Also used by live_test_google_tts.py.
+
+    ``pieces`` is the number of requests in which the provider splits LONG_TEXT, and ``wrong_voice`` has voice
+    settings that the service refuses.
+    """
     problems = []
 
     print("\n----- Step 1 of 3: pronunciation -----", flush=True)
@@ -98,6 +103,12 @@ async def run_steps(agent, recorder):
         control.pause()
         print("  Paused. It must be silent at once.", flush=True)
         await asyncio.sleep(PAUSE_SECONDS)
+        if not recorder.ended:
+            problems.append("Step 2: the sound did not stop")
+        elif recorder.ended[0] - paused_at > STOP_SECONDS:
+            problems.append(f"Step 2: the sound stopped {recorder.ended[0] - paused_at:.1f} seconds after the pause")
+        else:
+            print(f"  The sound stopped {1000 * (recorder.ended[0] - paused_at):.0f} ms after the pause.", flush=True)
         during_pause = ([at for at, _ in recorder.requested if at > paused_at]
                         + [at for at in recorder.played if at > paused_at])
         if during_pause:
@@ -106,12 +117,12 @@ async def run_steps(agent, recorder):
         print("  Continuing. The text starts again from the beginning.", flush=True)
         control.resume()
         await speech
-        if len(recorder.played) - before != 4:
-            problems.append(f"Step 2: {len(recorder.played) - before} of 4 pieces were played after the pause")
+        if len(recorder.played) - before != pieces:
+            problems.append(f"Step 2: {len(recorder.played) - before} of {pieces} pieces were played after the pause")
 
     print("\n----- Step 3 of 3: a voice that does not exist, and then a normal sentence -----", flush=True)
     recorder.clear()
-    await agent.say("Deze zin hoor je niet.", voice_settings={"voice_id": "does-not-exist"})
+    await agent.say("Deze zin hoor je niet.", voice_settings=wrong_voice)
     if recorder.played or not recorder.errors:
         problems.append("Step 3: the wrong voice was played, or no error was logged")
     recorder.clear()
@@ -121,7 +132,23 @@ async def run_steps(agent, recorder):
     return problems
 
 
+def show_result(problems):
+    print("\n===== Result =====")
+    for problem in problems:
+        print(f"NOT OK  {problem}")
+    if not problems:
+        print("OK  The checks of the script passed.")
+    print("Did you hear this in step 1?\n"
+          "  - The first sentence sounds like a question, the second one does not\n"
+          "  - \"drie komma vijf meter\", and not \"vijfendertig meter\"\n"
+          "  - \"zo'n foto\" and \"Oma's huis\" sound normal")
+    sys.exit(1 if problems else 0)
+
+
 def main():
+    # Here, because live_test_google_tts.py does not need the packages of ElevenLabs
+    from nardial.providers.tts.elevenlabs import ElevenLabsTTSConf, ElevenLabsTTSProvider
+
     parser = argparse.ArgumentParser(description="Live test of ElevenLabs speech.")
     parser.add_argument("--voice", default="9BWtsMINqrJLrRacOk9x", help="ElevenLabs voice id")
     args = parser.parse_args()
@@ -139,18 +166,9 @@ def main():
         # Controls without keys: the script pauses by itself
         agent = ConversationAgent(device=device, tts_provider=tts, nlu_provider=WrittenKeywordNLUProvider(),
                                   int_config=InteractionConfig(controls={"start_paused": False}))
-        problems = asyncio.run(run_steps(agent, Recorder(tts, device)))
-
-    print("\n===== Result =====")
-    for problem in problems:
-        print(f"NOT OK  {problem}")
-    if not problems:
-        print("OK  The checks of the script passed.")
-    print("Did you hear this in step 1?\n"
-          "  - The first sentence sounds like a question, the second one does not\n"
-          "  - \"drie komma vijf meter\", and not \"vijfendertig meter\"\n"
-          "  - \"zo'n foto\" and \"Oma's huis\" sound normal")
-    sys.exit(1 if problems else 0)
+        problems = asyncio.run(run_steps(agent, Recorder(tts, device), pieces=4,
+                                         wrong_voice={"voice_id": "does-not-exist"}))
+    show_result(problems)
 
 
 if __name__ == "__main__":

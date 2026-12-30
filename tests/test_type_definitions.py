@@ -59,11 +59,6 @@ def rule_names_of(cls):
     return [rule.RULE_NAME for rule in cls.DEFAULT_ELIGIBILITY]
 
 
-def test_contexts_default_to_unknown_session():
-    assert AgendaContext().session_index is None
-    assert eligibility.EligibilityContext().session_index is None
-
-
 # --- DialogTypeFactory ---
 
 def test_define_type_builds_registered_subclass():

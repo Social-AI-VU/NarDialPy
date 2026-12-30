@@ -4,8 +4,7 @@ from unittest.mock import Mock, AsyncMock
 import pytest
 
 from nardial.mini_dialogs import MiniDialog
-from nardial.moves import MoveSay, MOVE_SAY_OPTIONS, MOVE_ASK_YESNO, MOVE_ASK_OPEN, MOVE_ASK_OPTIONS, MOVE_PLAY_AUDIO, MOVE_ANIMATION, \
-    MOVE_MOTION_SEQUENCE
+from nardial.moves import MoveSay, MOVE_SAY_OPTIONS, MOVE_ASK_OPEN
 
 
 def mock_agent():
@@ -15,21 +14,46 @@ def mock_agent():
     agent.ask_yesno = AsyncMock(return_value='no')
     agent.ask_open = AsyncMock(return_value='answer')
     agent.ask_options = AsyncMock(return_value='dreaming')
-    agent.play_audio = Mock()
+    agent.play_audio_async = AsyncMock()
     agent.play_motion_sequence = Mock()
     agent.play_animation = Mock()
     agent.personalize = Mock(return_value=None)
     return agent
 
 
-@pytest.mark.asyncio
-async def test_move_say():
-    moves = [
-        MoveSay(text="Testing Move Say..."),
-        MoveSay(text="Testing Move Say Again..."),
-    ]
-    dialog = MiniDialog(dialog_id="1", moves=moves)
+@pytest.mark.parametrize("move, method, argument", [
+    ({"type": "say", "text": "Hello"}, "say", "Hello"),
+    (MoveSay(text="Hello"), "say", "Hello"),  # moves can also be objects
+    ({"type": "play", "audio": "bell.wav"}, "play_audio_async", "bell.wav"),
+    ({"type": "motion_sequence", "motion_sequence": "wave"}, "play_motion_sequence", "wave"),
+    ({"type": "animation", "animation_name": "No_1"}, "play_animation", "No_1"),
+])
+async def test_move_reaches_the_agent(move, method, argument):
+    agent = mock_agent()
+    await MiniDialog(dialog_id="1", moves=[move]).run(agent=agent)
+
+    [call] = getattr(agent, method).call_args_list
+    assert call.args == (argument,)
+
+
+@pytest.mark.parametrize("move, stored", [
+    ({"type": "ask_yesno"}, "no"),
+    ({"type": "ask_open"}, "answer"),
+    ({"type": "ask_options", "options": ["dreaming", "sleeping"]}, "dreaming"),
+])
+async def test_answer_is_stored_in_the_variable(move, stored):
+    dialog = MiniDialog(dialog_id="1", moves=[{**move, "text": "Q?", "set_variable": "x"}])
     await dialog.run(agent=mock_agent())
+
+    assert dialog.user_model["x"] == stored
+
+
+async def test_answer_is_added_to_the_interests_once():
+    move = {"type": "ask_open", "text": "Q?", "add_interest_from_answer": True}
+    topics = ["music"]
+    await MiniDialog(dialog_id="1", moves=[move, move]).run(agent=mock_agent(), topics_of_interest=topics)
+
+    assert topics == ["music", "answer"]
 
 
 @pytest.mark.asyncio
@@ -46,95 +70,6 @@ async def test_move_say_options(monkeypatch):
     await dialog.run(agent=agent)
 
     agent.say.assert_called_once_with("Testing Move Say Again...", voice_settings=None)
-
-
-@pytest.mark.asyncio
-async def test_move_ask_yesno():
-    add_interest = "pizza"
-    set_variable = "likes_pineapple_pizza"
-    moves = [
-        {
-            "type": MOVE_ASK_YESNO,
-            "text": "Do you like pineapple on pizza?",
-            "add_interest": add_interest,
-            "set_variable": set_variable
-        }
-    ]
-    dialog = MiniDialog(dialog_id="1", moves=moves)
-    await dialog.run(agent=mock_agent())
-
-    assert set_variable in dialog.user_model
-
-
-@pytest.mark.asyncio
-async def test_move_ask_open():
-    set_variable = "favorite_sea_thing"
-    add_interest_from_answer = True
-    moves = [
-        {
-            "type": MOVE_ASK_OPEN,
-            "text": "What do you like most about the sea?",
-            "set_variable": set_variable,
-            "add_interest_from_answer": add_interest_from_answer
-        }
-    ]
-    dialog = MiniDialog(dialog_id="1", moves=moves)
-    await dialog.run(agent=mock_agent())
-
-    assert set_variable in dialog.user_model
-
-
-@pytest.mark.asyncio
-async def test_move_ask_options():
-    set_variable = "what_is_dreaming"
-    moves = [
-        {
-            "type": MOVE_ASK_OPTIONS,
-            "text": "What is it called when you sleep and experience all sorts of things and then suddenly wake up?",
-            "options": ["dreaming", "sleeping", "resting"],
-            "set_variable": set_variable
-        }
-    ]
-    dialog = MiniDialog(dialog_id="1", moves=moves)
-    await dialog.run(agent=mock_agent())
-
-    assert set_variable in dialog.user_model
-
-
-@pytest.mark.asyncio
-async def test_move_play_audio():
-    moves = [
-        {
-            "type": MOVE_PLAY_AUDIO,
-            "audio": "audio_test.wav"
-        }
-    ]
-    dialog = MiniDialog(dialog_id="1", moves=moves)
-    await dialog.run(agent=mock_agent())
-
-
-@pytest.mark.asyncio
-async def test_move_play_motion():
-    moves = [
-        {
-            "type": MOVE_MOTION_SEQUENCE,
-            "motion_sequence": "motion_test"
-        }
-    ]
-    dialog = MiniDialog(dialog_id="1", moves=moves)
-    await dialog.run(agent=mock_agent())
-
-
-@pytest.mark.asyncio
-async def test_move_animation():
-    moves = [
-        {
-            "type": MOVE_ANIMATION,
-            "animation_name": "animations/Stand/Gestures/No_1"
-        }
-    ]
-    dialog = MiniDialog(dialog_id="1", moves=moves)
-    await dialog.run(agent=mock_agent())
 
 
 @pytest.mark.asyncio

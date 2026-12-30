@@ -49,6 +49,31 @@ class FakeDevice:
             self.on_play()
 
 
+class StoppableDevice(FakeDevice):
+    """Blocks while it plays, until it is stopped. The first ``lost_stops`` stops do nothing."""
+    supports_audio_streaming = True
+
+    def __init__(self, lost_stops=0):
+        super().__init__()
+        self.lost_stops = lost_stops
+        self.stops = 0
+        self.playing = threading.Event()
+        self.stopped = threading.Event()
+
+    def play_audio_bytes(self, audio, sample_rate):
+        self.stopped.clear()
+        self.playing.set()
+        super().play_audio_bytes(audio, sample_rate)
+        assert self.stopped.wait(5), "nobody stopped the audio"
+        self.playing.clear()
+
+    def stop_audio(self):
+        assert self.playing.is_set(), "this stop could end the next sentence"
+        self.stops += 1
+        if self.stops > self.lost_stops:
+            self.stopped.set()
+
+
 def _load(monkeypatch, name, service_name, **attributes):
     package = f"sic_framework.services.{service_name}"
     module = ModuleType(f"{package}.{service_name}")
@@ -168,6 +193,31 @@ def test_a_new_sentence_waits_until_the_cancelled_one_has_ended(tts, service, de
     first.join(5)
     second.join(5)
     assert device.played == [service.audio("Eerste."), service.audio("Tweede.")]
+
+
+@pytest.mark.parametrize("lost_stops", [0, 2])
+def test_cancel_stops_the_device_and_the_next_sentence_plays(make_elevenlabs, service, lost_stops):
+    """A stop can arrive before the audio that it must stop. Then it is sent again."""
+    tts = make_elevenlabs()
+    device = tts._device = StoppableDevice(lost_stops)
+    for text in (LONG_TEXT, "Hallo."):
+        device.stops = 0
+        speaking = threading.Thread(target=tts.speak, args=(text,), daemon=True)
+        speaking.start()
+        assert device.playing.wait(5)
+        tts.cancel()
+        speaking.join(5)
+        assert not speaking.is_alive()
+        assert device.stops == lost_stops + 1
+    assert len(device.played) == 2 and device.played[1] == service.audio("Hallo.")
+
+
+def test_cancel_leaves_the_device_alone_when_the_speech_is_not_playing(tts, service):
+    device = tts._device = StoppableDevice()
+    service.replies = [tts.cancel]  # during the request
+    tts.speak("Hallo.")
+    tts.cancel()
+    assert device.stops == 0 and device.played == []
 
 
 @pytest.mark.parametrize("failure", [SICFailureMessage("unknown voice"), TimeoutError("too late")])

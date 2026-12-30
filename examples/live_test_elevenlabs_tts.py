@@ -96,7 +96,7 @@ async def run_steps(agent, recorder):
         await asyncio.sleep(0.5)
         paused_at = time.monotonic()
         control.pause()
-        print("  Paused. The current piece may finish, and then it must be silent.", flush=True)
+        print("  Paused. It must be silent at once.", flush=True)
         await asyncio.sleep(PAUSE_SECONDS)
         during_pause = ([at for at, _ in recorder.requested if at > paused_at]
                         + [at for at in recorder.played if at > paused_at])

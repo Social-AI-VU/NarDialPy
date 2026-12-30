@@ -9,6 +9,18 @@ class AnimationStyle(Enum):
 
 @runtime_checkable
 class DeviceAdapter(Protocol):
+    """The robot or computer that the dialog runs on.
+
+    Devices that can play audio while it is still arriving, and stop it, can opt in: they set
+    ``supports_audio_streaming = True`` and have two more methods:
+
+    - ``play_audio_stream(chunks, sample_rate)`` plays an iterable of 16-bit mono audio. It returns when the sound
+      has ended or was stopped.
+    - ``stop_audio()`` stops all audio of the device, also that of ``play_audio_bytes``, which then returns early.
+      It can be called from any thread and does not wait. Audio that is sent at the same moment can still play, so
+      a caller that must be sure calls it again until the playback has returned.
+    """
+
     def setup(self, logger: Any) -> None: ...
     def get_mic(self) -> Any | None: ...
     def play_audio_bytes(self, audio_bytes: bytes, sample_rate: int) -> None: ...

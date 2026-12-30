@@ -311,7 +311,7 @@ tts = ElevenLabsTTSProvider(conf=tts_conf, device=device, timeout=5)
 
 - When a request fails or takes too long, the error is logged. The robot skips the rest of that text and the session continues. The skipped text is still in the transcript.
 - When Google Text-to-Speech cannot start, for example because of a wrong key, `GoogleTTSProvider(...)` raises a `RuntimeError` with the reason.
-- After a pause, the piece of audio that is playing finishes and nothing new starts. The sentence is spoken again when the session continues.
+- With `DesktopAdapter`, a pause stops the sound at once. This also stops other audio that your application plays on the speakers at that moment. On the other devices, the piece of audio that is playing finishes and nothing new starts. The sentence is spoken again when the session continues.
 
 Audio is saved in the folder `tts_cache`, so the same sentence is only paid for once. A sentence gets new audio when its text, including capitals and punctuation, or its voice settings change. For ElevenLabs, `stability` counts too.
 
@@ -657,7 +657,7 @@ Every time the robot speaks and every time it listens also adds a `system` event
 | Field of `robot_speech` | Meaning |
 |---|---|
 | `requested_at` | When the robot was told to say the text or play the audio file. The time until `audio_started_at` is spent on generating the speech. |
-| `audio_started_at` | When the audio was sent to the device's speakers. `null` when no audio was played, e.g. with `NullTTSProvider`. |
+| `audio_started_at` | When the audio was sent to the device's speakers. For audio that is played while it is still arriving: when the speakers started to play it. `null` when no audio was played, e.g. with `NullTTSProvider`. |
 | `ended_at` | When the device reported that it was done, or when the speech was interrupted. |
 | `interrupted` | `true` when a pause, a stop or an error ended the speech early. |
 

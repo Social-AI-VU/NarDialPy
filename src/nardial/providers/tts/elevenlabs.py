@@ -48,7 +48,7 @@ class ElevenLabsTTSProvider(SICTTSProvider):
         model_id = voice_settings.get("model_id", self._conf.model_id)
         chunks = [text] if (not chunk_audio or model_id == 'eleven_v3') else self._split_text(text)
 
-        with self._speaking() as stop:
+        with self._speaking() as speech:
             for chunk in chunks:
                 tts_key = self._tts_cacher.make_tts_key({
                     "key_version": self.CACHE_KEY_VERSION,
@@ -62,7 +62,7 @@ class ElevenLabsTTSProvider(SICTTSProvider):
                 # 'language' is not accepted by GetElevenLabsSpeechRequest; omit it
                 request = GetElevenLabsSpeechRequest(
                     text=chunk, voice_id=voice_id, speaking_rate=speaking_rate, model_id=model_id)
-                if not self._say_chunk(tts_key, request, stop, amplified, always_regenerate):
+                if not self._say_chunk(tts_key, request, speech, amplified, always_regenerate):
                     return
 
     def close(self) -> None:

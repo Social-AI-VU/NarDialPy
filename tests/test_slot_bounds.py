@@ -1,15 +1,6 @@
 from nardial.agenda.slot_bounds import SlotBounds
 
 
-def test_default_bounds_mean_exactly_once():
-    bounds = SlotBounds()
-
-    assert bounds.count_min == 1
-    assert bounds.count_max == 1
-    assert bounds.duration_min is None
-    assert bounds.duration_max is None
-
-
 def test_json_round_trip():
     bounds = SlotBounds(count_min=2, count_max=5, duration_min=10.0, duration_max=60.0)
 

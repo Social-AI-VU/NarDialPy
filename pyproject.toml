@@ -23,7 +23,7 @@ maintainers = [
 ]
 
 dependencies = [
-  "social-interaction-cloud>=2.7.0",
+  "social-interaction-cloud>=2.7.0,<3",
   "pynput>=1.7",
 ]
 
@@ -43,9 +43,6 @@ dev = ["pytest", "pytest-asyncio"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-# Slow tests are skipped unless asked for: python -m pytest -q -m slow
-addopts = "-m 'not slow'"
-markers = ["slow: takes minutes; only runs with -m slow, and before a release"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}

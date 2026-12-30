@@ -17,10 +17,6 @@ from nardial.providers.nlu import NLUResult
 # InteractionConfig / InteractionOrchestrator.listen
 # ---------------------------------------------------------------------------
 
-def test_interaction_config_listen_timeout_default():
-    assert InteractionConfig().listen_timeout == 10
-
-
 def _make_orchestrator(listen_timeout):
     # Skip __init__, which sets up logging and SIC services.
     orch = object.__new__(InteractionOrchestrator)

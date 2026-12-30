@@ -311,7 +311,7 @@ tts = ElevenLabsTTSProvider(conf=tts_conf, device=device, timeout=5)
 
 - When a request fails or takes too long, the error is logged. The robot skips the rest of that text and the session continues. The skipped text is still in the transcript.
 - When Google Text-to-Speech cannot start, for example because of a wrong key, `GoogleTTSProvider(...)` raises a `RuntimeError` with the reason.
-- With `DesktopAdapter`, a pause stops the sound at once. This also stops other audio that your application plays on the speakers at that moment. On the other devices, the piece of audio that is playing finishes and nothing new starts. The sentence is spoken again when the session continues.
+- With `DesktopAdapter` and `ReachyMiniAdapter`, a pause stops the sound at once. On a wireless Reachy Mini this takes about 0.6 seconds. This also stops other audio that your application plays on the speakers at that moment. On the other devices, the piece of audio that is playing finishes and nothing new starts. The sentence is spoken again when the session continues.
 
 Audio is saved in the folder `tts_cache`, so the same sentence is only paid for once. A sentence gets new audio when its text, including capitals and punctuation, or its voice settings change. For ElevenLabs, `stability` counts too.
 

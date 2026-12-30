@@ -224,7 +224,8 @@ It exposes task-level methods:
 - `ask_open(question, max_attempts=2, **kwargs)`
 - `ask_options(question, options, max_attempts=2, **kwargs)`
 - `ask_llm(user_prompt, context_messages, system_prompt, rag_enabled=False, index_name=None, rag_query=None)`
-- `play_audio()`, `play_motion_sequence()`, `play_animation()`
+- `play_audio_async()`, which a pause can stop, and `play_audio()`, which blocks the event loop until the file has ended
+- `play_motion_sequence()`, `play_animation()`
 - screen helpers such as `show_image()`, `show_buttons()`, `hide_input()`, `black()`
 
 Question helpers combine speech and listening. For example, `ask_open()` says the question, then calls `orchestrator.listen()` and returns the transcript. `ask_yesno()` additionally maps NLU intents to `"yes"`, `"no"`, or `"dontknow"`.
@@ -278,12 +279,18 @@ Providers should hide service-specific details. The rest of the runtime should o
 **Device adapters that can stream and stop audio** set `supports_audio_streaming = True` and have two more methods. They are not in the `DeviceAdapter` protocol, so adapters without them keep working. Check the flag with `getattr(device, "supports_audio_streaming", False)` before you use them. Now only `DesktopAdapter` has them.
 
 - `play_audio_stream(chunks, sample_rate)` plays an iterable of 16-bit mono audio while it is still arriving. It returns when the sound has ended or was stopped. After a stop it returns at the next chunk, so `chunks` must not wait forever. No TTS provider uses it yet.
-- `stop_audio()` stops all audio of the device and does not wait. SIC handles requests and messages on separate threads, so a stop can arrive before the audio of `play_audio_bytes`, which then still plays. Repeat the stop until `play_audio_bytes` has returned, as `SICTTSProvider.cancel()` does.
+- `stop_audio()` stops all audio of the device and does not wait. SIC handles requests and messages on separate threads, so a stop can arrive before the audio of `play_audio_bytes`, which then still plays. Repeat the stop until `play_audio_bytes` has returned. `Playback` does this for you.
+
+**Audio that can be stopped** is played with `Playback` (`providers/device/playback.py`). The TTS providers and `InteractionOrchestrator.play_audio_async()` use it.
+
+- `play()` blocks, so call it in a worker thread. `cancel()` can be called from any thread and does not wait.
+- `cancel()` calls `stop_audio()` only on a device with `supports_audio_streaming`, and only while this playback is playing. It repeats the stop until playback has returned. A lock makes sure that a cancel just before playback is not missed, and that a late stop does not end the next audio. On other devices the piece of audio that is playing finishes.
+- Start the next playback only after `play()` has returned. `play_audio_async()` therefore waits for the silence after a pause.
+- On a device that cannot stop audio, `play_audio_async()` lets the file finish and then waits for resume. It does not play the file again.
 
 **TTS providers with a SIC speech service** extend `SICTTSProvider` (`providers/tts/sic_tts.py`). It handles what they have in common:
 
-- `speak()` runs in a worker thread that a pause cannot stop. Each call therefore has its own stop flag, which `cancel()` sets. The flag is checked before each request and before each playback.
-- `cancel()` also calls `stop_audio()` on a device with `supports_audio_streaming`, but only while this `speak()` is playing. It repeats the stop until playback has returned. A second lock makes sure that a cancel just before playback is not missed, and that a late stop does not end the next sentence. On other devices the piece of audio that is playing finishes.
+- `speak()` runs in a worker thread that a pause cannot stop. Each call therefore has its own `Playback`, which `cancel()` cancels. This is checked before each request and before each playback.
 - A lock around the whole `speak()` makes a new sentence wait until the cancelled one has ended.
 - A failed request (`SICFailureMessage`, `TimeoutError` or no audio) is logged and ends `speak()` without an exception. Nothing is cached.
 - The cache holds the original audio. It is amplified when it is played. Raise `CACHE_KEY_VERSION` when older cached audio must not be used anymore.

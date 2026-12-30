@@ -99,7 +99,10 @@ class ConversationAgent:
 
     def play_audio(self, audio_file):
         """
-        Play a pre-recorded audio file.
+        Play a pre-recorded audio file and block until it has ended.
+
+        Nothing else in the session runs in the meantime, and a pause does not stop the file.
+        In async code, use ``play_audio_async()`` instead.
 
         Parameters
         ----------
@@ -107,6 +110,20 @@ class ConversationAgent:
             Path to an audio file.
         """
         self.orchestrator.play_audio(audio_file)
+
+    async def play_audio_async(self, audio_file):
+        """
+        Play a pre-recorded audio file while the rest of the session keeps running.
+
+        A pause stops the file, and it plays again from the start after resume. On a device
+        that cannot stop audio, the file finishes and this returns after resume.
+
+        Parameters
+        ----------
+        audio_file : str
+            Path to an audio file.
+        """
+        await self.orchestrator.play_audio_async(audio_file)
 
     def play_motion_sequence(self, motion_sequence_file):
         """

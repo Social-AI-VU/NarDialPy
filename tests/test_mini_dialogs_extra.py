@@ -64,7 +64,7 @@ def _make_mock_agent(ask_options_return='dreaming', ask_yesno_return='yes', ask_
     agent.ask_options = AsyncMock(return_value=ask_options_return)
     agent.ask_yesno = AsyncMock(return_value=ask_yesno_return)
     agent.ask_open = AsyncMock(return_value=ask_open_return)
-    agent.play_audio = Mock()
+    agent.play_audio_async = AsyncMock()
     agent.play_motion_sequence = Mock()
     agent.play_animation = Mock()
     agent.personalize = Mock(return_value=None)

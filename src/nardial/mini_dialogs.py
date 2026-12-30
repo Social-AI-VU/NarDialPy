@@ -608,7 +608,7 @@ class MiniDialog:
 
     async def handle_move_play_audio(self, move):
         move = MovePlayAudio.from_dict(move)
-        self.conversation_agent.play_audio(move.audio_file)
+        await self.conversation_agent.play_audio_async(move.audio_file)
         self._record_robot(MOVE_PLAY_AUDIO, "Played audio. ", audio_file=move.audio_file)
 
     async def handle_move_motion_sequence(self, move):

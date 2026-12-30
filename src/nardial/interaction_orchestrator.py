@@ -18,6 +18,7 @@ from nardial.listen_settings import LISTEN_SETTING_FIELDS, ListenSettings, resol
 from nardial.log import set_log_level
 from nardial.providers.nlu.keywords import match_keywords, yesno_keywords
 from nardial.providers.device import DeviceAdapter, AnimationStyle
+from nardial.providers.device.playback import Playback
 from nardial.providers.tts import TTSProvider, _amplify_audio
 from nardial.providers.nlu import NLUProvider, NLUResult
 from nardial.providers.llm import LLMProvider, Message
@@ -581,28 +582,73 @@ class InteractionOrchestrator:
             return None
 
     def play_audio(self, audio_file, amplified=False, log=True):
+        """Play a WAV file and block until it has ended. A pause does not stop it: use :meth:`play_audio_async`."""
+        sound = self._read_audio_file(audio_file, amplified)
+        if sound is None:
+            return
+        speech = SpeechTiming()
+        finished = False
+        try:
+            with speech:
+                self.device.play_audio_bytes(*sound)
+            finished = True
+        finally:
+            self._emit_turn_event(speech.event(interrupted=not finished))
+        if log:
+            self.log_utterance(speaker='robot', text=f'plays {audio_file}')
+
+    async def play_audio_async(self, audio_file, amplified=False, log=True):
+        """Play a WAV file while the rest of the session keeps running.
+
+        A pause stops the file, and it plays again from the start after resume. On a device that cannot stop
+        audio the file finishes instead, and this returns after resume.
+        """
+        sound = self._read_audio_file(audio_file, amplified)
+        if sound is None:
+            return
+        play = functools.partial(self._play_sound, *sound)
+        control = await self._active_control()
+        if control is None:
+            await play()
+        elif Playback.can_stop(self.device):
+            await control.run(play)
+        else:
+            await control.wait_until_running()
+            await play()
+            await control.wait_until_running()
+        if log:
+            self.log_utterance(speaker='robot', text=f'plays {audio_file}')
+
+    async def _play_sound(self, audio, sample_rate):
+        playback = Playback(self.device)
+        speech = SpeechTiming()
+        finished = False
+        try:
+            with speech:
+                playing = asyncio.ensure_future(asyncio.to_thread(playback.play, audio, sample_rate))
+            try:
+                await asyncio.shield(playing)
+                finished = True
+            except asyncio.CancelledError:
+                playback.cancel()
+                if Playback.can_stop(self.device):
+                    # Wait for the silence, so that a repeated stop cannot end the next audio.
+                    await asyncio.wait({playing}, timeout=Playback.STOP_TIMEOUT)
+                raise
+        finally:
+            self._emit_turn_event(speech.event(interrupted=not finished))
+
+    def _read_audio_file(self, audio_file, amplified=False):
+        """Return the audio and sample rate of a 16-bit WAV file, or None (and log an error) when it does not exist."""
         if not exists(audio_file):
             self.logger.error(f"Audio file not found: {audio_file}")
-            return
+            return None
         with wave.open(audio_file, 'rb') as wf:
             sample_width = wf.getsampwidth()
-            framerate = wf.getframerate()
-            n_frames = wf.getnframes()
             if sample_width != 2:
                 raise ValueError("WAV file is not 16-bit audio. Sample width = {} bytes.".format(sample_width))
-            audio = wf.readframes(n_frames)
-            if amplified:
-                audio = _amplify_audio(audio)
-            speech = SpeechTiming()
-            finished = False
-            try:
-                with speech:
-                    self.device.play_audio_bytes(audio, framerate)
-                finished = True
-            finally:
-                self._emit_turn_event(speech.event(interrupted=not finished))
-            if log:
-                self.log_utterance(speaker='robot', text=f'plays {audio_file}')
+            audio = wf.readframes(wf.getnframes())
+            return _amplify_audio(audio) if amplified else audio, wf.getframerate()
 
     def play_animation(self, animation_name, run_async=False):
         self.device.play_animation(animation_name, run_async=run_async)

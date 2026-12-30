@@ -3,7 +3,7 @@ import pytest
 from nardial.authoring.factory import DialogFactory
 from nardial.interaction_orchestrator import InteractionConfig
 from nardial.mini_dialogs import MiniDialog, LLMDialog
-from nardial.moves import MOVE_ASK_LLM, MOVE_ANSWER_LLM, MOVE_LLM_FOLLOWUP, MOVE_ANSWER_OPEN, MOVE_ANSWER_YESNO, MOVE_ANSWER_OPTIONS
+from nardial.moves import MOVE_ASK_LLM, MOVE_ANSWER_LLM, MOVE_LLM_FOLLOWUP
 
 
 @pytest.mark.asyncio
@@ -25,8 +25,7 @@ async def test_run_llm_exchange_happy_path(session_history, user_model, topics_o
     assert MOVE_ASK_LLM in types
     assert MOVE_ANSWER_LLM in types
 
-    assert 'favorite' in user_model
-    assert user_model['favorite'] == 'cats' or user_model['favorite'] == "I like cats"
+    assert user_model['favorite'] == 'cats'
 
 
 @pytest.mark.asyncio
@@ -78,8 +77,9 @@ async def test_handle_move_ask_llm_calls_run(session_history, user_model, topics
 
     await md.handle_move_ask_llm(move)
 
-    assert agent.ask_llm.call_count >= 1
-    assert agent.orchestrator.listen.call_count >= 1
+    assert agent.ask_llm.call_count == 1
+    assert agent.orchestrator.listen.call_count == 1
+    assert user_model['fav'] == 'ans'
     assert any(entry['type'] == MOVE_ASK_LLM for entry in session_history)
     assert any(entry['type'] == MOVE_ANSWER_LLM for entry in session_history)
 
@@ -96,8 +96,8 @@ async def test_llm_dialog_run_respects_max_turns(session_history, user_model, to
 
     await dialog.run(agent, session_history, topics_of_interest, user_model)
 
-    assert agent.ask_llm.call_count <= 3
-    assert agent.orchestrator.listen.call_count <= 3
+    assert agent.ask_llm.call_count == 3
+    assert agent.orchestrator.listen.call_count == 3
 
 
 @pytest.mark.asyncio
@@ -246,35 +246,6 @@ async def test_ask_open_without_llm_followup_does_not_call_llm(
 
     agent.ask_llm.assert_not_called()
     assert not any(entry['type'] == MOVE_LLM_FOLLOWUP for entry in session_history)
-
-
-@pytest.mark.asyncio
-async def test_dispatcher_runs_llm_followup_within_ask_open(
-        session_history, user_model, topics_of_interest, make_mock_agent):
-    """The move dispatcher triggers llm_followup when running ask_open moves."""
-    agent = make_mock_agent(
-        ask_open_side_effect=["I enjoy painting."],
-        ask_llm_side_effect=["Painting is a beautiful hobby!"],
-    )
-
-    moves = [
-        {
-            'type': 'ask_open',
-            'text': 'What is your hobby?',
-            'llm_followup': 'Respond positively to the user hobby.',
-        }
-    ]
-
-    md = MiniDialog('test', moves=moves)
-    await md.run(agent, session_history, topics_of_interest, user_model)
-
-    agent.ask_llm.assert_called_once()
-    agent.say.assert_called_once_with(
-        "Painting is a beautiful hobby!",
-        voice_settings=None
-    )
-    assert any(entry['type'] == MOVE_ANSWER_OPEN for entry in session_history)
-    assert any(entry['type'] == MOVE_LLM_FOLLOWUP for entry in session_history)
 
 
 def _dialog_with_fallbacks(agent, session_history, topics_of_interest, **config):

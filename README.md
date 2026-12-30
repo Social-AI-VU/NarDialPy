@@ -1480,10 +1480,10 @@ For an architecture-level explanation of how JSON dialogs become running convers
 Run tests from the repository root:
 
 ```bash
-python -m pytest -q                         # without the slow tests
-python -m pytest -q -m slow                 # only the slow tests (stopping and resuming with periodic inserts)
-python -m pytest -q -m "slow or not slow"   # everything
+python -m pytest -q
 ```
+
+GitHub runs the same tests for every pull request, with Python 3.12, 3.13 and 3.14.
 
 ## License
 

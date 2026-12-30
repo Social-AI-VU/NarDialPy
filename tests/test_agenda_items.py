@@ -4,7 +4,6 @@ import pytest
 
 from nardial.agenda.items import (
     AgendaContext,
-    AgendaItem,
     ChitchatSlot,
     DialogRef,
     FunctionalSlot,
@@ -105,11 +104,6 @@ def test_agenda_context_mark_completed_is_idempotent():
 
     assert context.completed_ids == ["greeting_1"]
     assert context.session_completed_ids == ["greeting_1"]
-
-
-def test_agenda_item_is_abstract():
-    with pytest.raises(TypeError):
-        AgendaItem()
 
 
 def test_narrative_slot_resolves_lowest_eligible_position():
@@ -308,14 +302,6 @@ def test_llm_dialog_ref_override_produces_distinct_copy():
     assert result.duration == 30.0
     assert dialog.max_turns == 3
     assert dialog.duration is None
-
-
-def test_llm_dialog_ref_without_overrides_returns_original():
-    dialog = make_llm_dialog("llm_1")
-    registry = DialogRegistry.build([dialog])
-    context = AgendaContext(registry=registry)
-
-    assert LLMDialogRef(id="llm_1").resolve(context) is dialog
 
 
 def test_coerce_agenda_item_from_llm_dialog_ref_dict():

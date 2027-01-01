@@ -327,6 +327,8 @@ It stores:
 
 Participant transcripts are written under `participants/<participant_id>.json` in the current working directory by default. When a `participant_id` is provided, continuity is restored through `UserModel` and saved back at the end of the session.
 
+`keep_out_of_git()` (`src/nardial/private_folder.py`) puts a `.gitignore` in `participants/`, `logs/` and the speech cache. Call it for every new folder that can hold participant data.
+
 With `persist_state=False` nothing is written to `participants/` and `UserModel` does not use SIC's Redis datastore component; with `use_redis_datastore=False` only the latter. Neither affects SIC's Redis pub/sub connection. `UserModel` connects with `DB_IP`, `DB_PORT` and `DB_PASS` (see `redis_settings.py`), like SIC itself. It tries to connect to the datastore once per process: after a failure, `user_model._datastore_failed` keeps later sessions from waiting for the timeout again. With `require_redis_datastore=True` it always tries, and raises a `RuntimeError` if connecting, reading or a first write fails.
 
 SIC's datastore component sends no reply when Redis reports an error, so `UserModel` notices a failed request by its timeout (`_REQUEST_TIMEOUT`). After a failure it logs a warning, reads only from its cache until a write succeeds, and sends the values in `_unsaved` again with every next write. If the first read failed, `save_continuity()` adds to the stored completed dialogs and topics instead of overwriting them.

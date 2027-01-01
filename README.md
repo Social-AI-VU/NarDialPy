@@ -593,6 +593,14 @@ agent = ConversationAgent(..., int_config=InteractionConfig(log_to_file=False))
 manager = SessionManager(agent=agent, ..., persist_state=False, print_session_history=False)
 ```
 
+#### Keeping participant data out of Git
+
+NarDial puts a `.gitignore` in `participants/`, `logs/` and the folder of the speech cache (`tts_cache/`). That audio can contain a name that the robot said. Git then ignores the data in these folders, so it does not go to GitHub. You do not have to do anything for this.
+
+- Files that you committed before stay in Git. Remove them with `git rm -r --cached --ignore-unmatch participants logs tts_cache`, and commit that. They are then still in the history of the repository.
+- If the folder already has a `.gitignore`, NarDial does not change it. So you can share prepared audio on purpose, with an own `.gitignore` in `tts_cache/`.
+- Other folders are not protected, such as a copy of the data.
+
 ### Session log
 
 Everything that happens in a session is logged in `participants/<participant_id>.json`. The file is saved after every event, so if you stop the interaction at any point (Ctrl+C, a crash, closing the terminal) it still holds everything up to that moment. After Ctrl+C or a crash the last event is `session_end` with the reason; if the program is killed outright (closing the window, or PyCharm's stop button on Windows) there is no `session_end` at all. To stop a session cleanly from PyCharm, run it in PyCharm's Terminal (`python main.py`) and press Ctrl+C. After Ctrl+C the program ends within `SessionManager.STOP_GRACE_SECONDS` (5 s) even if the shutdown hangs, and pressing Ctrl+C again ends it at once. A session that did not complete is what `resume=True` looks for. Each new session is added to the same file, after the sessions of earlier runs.

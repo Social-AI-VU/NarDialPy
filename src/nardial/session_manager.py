@@ -18,7 +18,7 @@ from nardial.controls import SessionControl
 from nardial.conversation_agent import ConversationAgent
 from nardial.conversation_state import ConversationState
 from nardial.dialog_registry import DialogRegistry
-from nardial.eligibility import is_dialog_eligible
+from nardial.eligibility import ineligibility_reasons, is_dialog_eligible
 from nardial.session_log import TIMESTAMP_FORMAT, SessionHistory
 from nardial.turn_log import TURN_EVENT_TYPES
 
@@ -26,6 +26,9 @@ from nardial.authoring import load_dialog_registry, load_dialog_types
 from nardial.events import EventBus
 
 logger = logging.getLogger(__name__)
+
+# What SessionManager(returning_participant=...) accepts.
+RETURNING_PARTICIPANT_CHOICES = ("continue", "repeat_session", "start_over")
 
 
 class SessionManager:
@@ -37,7 +40,8 @@ class SessionManager:
     def __init__(self, session_agenda: list, agent: ConversationAgent, dialog_json_path: str, participant_id=None,
                  session_plan_path=None, session_index=None, reset_history_from_session=None, resume: bool = False,
                  dialog_types_path=None, inserts=None, persist_state: bool = True, print_session_history: bool = True,
-                 use_redis_datastore: bool = True, require_redis_datastore: bool = False):
+                 use_redis_datastore: bool = True, require_redis_datastore: bool = False,
+                 returning_participant: str = "continue"):
         """
         Initialize a session manager.
 
@@ -53,10 +57,12 @@ class SessionManager:
             the plan fails to load or defines no templates.
         :param session_index: Overrides the auto-detected session number used to pick a
             `SessionPlan` template and exposed to eligibility rules as
-            `AgendaContext.session_index`.
-        :param reset_history_from_session: When set, destructively truncates this
-            participant's persisted history from this 1-based session number onward
-            before the new session starts. Irreversible.
+            `AgendaContext.session_index`. To do the last session again, use
+            `returning_participant="repeat_session"`.
+        :param reset_history_from_session: When set, removes this participant's sessions from this
+            1-based session number onward before the new session starts. The finished dialogs,
+            topics and variables go back to the end of the last session that is kept. The old
+            data is first copied to `participants/backups/`.
         :param resume: When True, checks for an incomplete session (one without a completed
             `session_end` event, e.g. left behind by Ctrl+C or a crash) and resumes it by reusing its
             session id and skipping the dialogs it already ran. Proceeds as a fresh
@@ -79,7 +85,19 @@ class SessionManager:
         :param require_redis_datastore: When True, raise a RuntimeError here if the user model cannot be
             read from or saved to the Redis datastore, instead of continuing in memory. Needs a
             `participant_id`. A failure later in the session only logs a warning.
+        :param returning_participant: What happens when this participant did a session before.
+            `"continue"` (default): the next session, with everything that is remembered.
+            `"repeat_session"`: the same session number again, with everything that is remembered.
+            Dialogs that are done are skipped if their rules say so.
+            `"start_over"`: session 1 again, and everything that was stored about this participant
+            is removed. The old data is first copied to `participants/backups/`. Raises a
+            RuntimeError when the old data cannot be copied or removed.
         """
+        self._check_returning_participant(returning_participant, {
+            "resume": resume,
+            "reset_history_from_session": reset_history_from_session is not None,
+            "session_index": session_index is not None,
+        }, participant_id, persist_state)
         if reset_history_from_session is not None and not persist_state:
             raise ValueError("reset_history_from_session changes the saved history, "
                              "so it cannot be combined with persist_state=False")
@@ -95,6 +113,7 @@ class SessionManager:
         self.session_index = session_index
         self.reset_history_from_session = reset_history_from_session
         self.resume = resume
+        self.returning_participant = returning_participant
         self.print_session_history = print_session_history
         # Dialog ids already run in an incomplete session being resumed; kept
         # separate from conversation_state.completed_dialogs (see
@@ -109,10 +128,14 @@ class SessionManager:
                                                     use_redis_datastore=use_redis_datastore,
                                                     require_redis_datastore=require_redis_datastore)
 
+        earlier_sessions = self.conversation_state.count_sessions()
+        if self.returning_participant == "start_over":
+            self.conversation_state.start_over()
         if self.reset_history_from_session is not None:
-            logger.warning(f"Destructively resetting history for participant_id={participant_id!r} "
-                           f"from session {self.reset_history_from_session} onward. This cannot be undone.")
+            logger.warning(f"Resetting history for participant_id={participant_id!r} "
+                           f"from session {self.reset_history_from_session} onward.")
             self.conversation_state.truncate_from_session(self.reset_history_from_session)
+            earlier_sessions = self.conversation_state.count_sessions()
 
         if self.resume:
             incomplete = self.conversation_state.find_incomplete_session()
@@ -147,6 +170,47 @@ class SessionManager:
                     self.inserts = [PeriodicInsert.coerce(insert) for insert in template.inserts]
 
         self._bus = None
+        if participant_id is not None:
+            self._announce_participant(earlier_sessions)
+
+    @staticmethod
+    def _check_returning_participant(choice, other_options, participant_id, persist_state):
+        """Raise a ValueError when `returning_participant` is unknown or does not fit the other options."""
+        if choice not in RETURNING_PARTICIPANT_CHOICES:
+            raise ValueError(f"returning_participant must be one of {', '.join(RETURNING_PARTICIPANT_CHOICES)}, "
+                             f"not {choice!r}")
+        if choice == "continue":
+            return
+        used = [name for name, is_used in other_options.items() if is_used]
+        if used:
+            raise ValueError(f"returning_participant={choice!r} cannot be combined with {', '.join(used)}")
+        if participant_id is None:
+            raise ValueError(f"returning_participant={choice!r} needs a participant_id")
+        if choice == "start_over" and not persist_state:
+            raise ValueError("returning_participant='start_over' changes the saved data, "
+                             "so it cannot be combined with persist_state=False")
+
+    def _announce_participant(self, earlier_sessions: int) -> None:
+        """Log which session this is for the participant and why, and which dialogs are already done."""
+        participant = f"Participant {self.conversation_state.participant_id!r}"
+        number = self._session_number()
+        if self._resume_events or self._resume_completed_ids:
+            logger.info(f"{participant} continues interrupted session {number}.")
+        elif not earlier_sessions:
+            logger.info(f"{participant} has no earlier sessions. This is session {number}.")
+        elif self.returning_participant == "start_over":
+            logger.info(f"{participant} starts over, without the {earlier_sessions} earlier session(s). "
+                        f"This is session {number}.")
+        else:
+            logger.info(f"{participant} returns, with {earlier_sessions} earlier session(s). "
+                        f"returning_participant={self.returning_participant!r}. This is session {number}.")
+
+        context = self._build_agenda_context()
+        done = set(context.completed_ids)
+        skipped = [dialog_id for dialog_id, dialog in self.registry.by_id.items()
+                   if dialog_id in done and not is_dialog_eligible(dialog, context)]
+        if skipped:
+            logger.info(f"Minidialogs that are already done and will be skipped: {', '.join(skipped)}")
 
     @staticmethod
     def load_dialog_types_from_json(path):
@@ -195,22 +259,21 @@ class SessionManager:
         :return: The created session ID.
         """
         run_id = os.environ.get("RUN_ID") or f"run_{np.random.randint(1_000_000):06d}"
+        participant_id = self.conversation_state.participant_id
+        session_number = self.session_index
+        if self.returning_participant == "repeat_session":
+            session_number = self.conversation_state.last_session_number(participant_id) or 1
         session_id = self.conversation_state.start_session(
-            participant_id=self.conversation_state.participant_id,
-            run_id=run_id
+            participant_id=participant_id,
+            run_id=run_id,
+            session_number=session_number  # None: the number after the last session
         )
         logger.info(f"Started session_id={session_id} run_id={run_id}")
         return session_id
 
     def _current_session_number(self) -> int:
-        """1-indexed session number for the session that was just started.
-
-        `start_session()` already appended the current session to
-        `conversation_state.sessions` before this is ever called, so this is
-        simply its length -- adding 1 here would double count the current
-        session (the off-by-one this method exists to avoid).
-        """
-        return len(self.conversation_state.sessions)
+        """1-indexed number of the session that was just started, counting the sessions of earlier runs."""
+        return self.conversation_state.current_session_number()
 
     def _session_number(self) -> int:
         """Session number used for plan templates and session-based eligibility rules.
@@ -429,7 +492,9 @@ class SessionManager:
             # before the stop may run again.
             if step.inserted_by is None and (not is_dialog_eligible(dialog, context)
                                              or dialog.dialog_id in self._resume_completed_ids):
-                logger.debug(f"Skipped {dialog.dialog_id} (cannot run now)")
+                reasons = (ineligibility_reasons(dialog, context)
+                           or ["already done before this session was stopped"])
+                logger.info(f"Skipped minidialog {dialog.dialog_id}: {' and '.join(reasons)}")
                 continue
 
             self.conversation_state.add_dialog_id(self.session_id, dialog.dialog_id)

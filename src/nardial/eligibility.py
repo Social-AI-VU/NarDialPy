@@ -38,6 +38,10 @@ class EligibilityRule(ABC):
     def is_eligible(self, dialog: "MiniDialog", context: EligibilityContext) -> bool:
         ...
 
+    def explain(self, dialog: "MiniDialog", context: EligibilityContext) -> str:
+        """Why this rule does not let `dialog` run. Shown to the user when a dialog is skipped."""
+        return f"the rule {self.RULE_NAME or type(self).__name__} is not met"
+
     @classmethod
     def from_dict(cls, params: Dict[str, Any]) -> "EligibilityRule":
         """Build a rule from the params of a JSON rule spec (everything but `"rule"`).
@@ -130,6 +134,10 @@ class ExcludeIfSeenRule(EligibilityRule):
         seen_ids = context.session_completed_ids if self.scope == EligibilityScope.SESSION else context.completed_ids
         return dialog.dialog_id not in set(seen_ids)
 
+    def explain(self, dialog: "MiniDialog", context: EligibilityContext) -> str:
+        in_this_session = dialog.dialog_id in set(context.session_completed_ids)
+        return "already done in this session" if in_this_session else "already done in an earlier session"
+
 
 @register_rule("dependency_met")
 class DependencyMetRule(EligibilityRule):
@@ -139,6 +147,11 @@ class DependencyMetRule(EligibilityRule):
         deps = getattr(dialog, "dependencies", []) or []
         completed = set(context.completed_ids)
         return all(dep in completed for dep in deps)
+
+    def explain(self, dialog: "MiniDialog", context: EligibilityContext) -> str:
+        completed = set(context.completed_ids)
+        missing = [dep for dep in getattr(dialog, "dependencies", []) or [] if dep not in completed]
+        return f"needs these minidialogs first: {', '.join(map(str, missing))}"
 
 
 # Keys of a variable dependency that compare the variable's value.
@@ -226,6 +239,11 @@ class VariableDependencyMetRule(EligibilityRule):
         return all(variable_dependency_met(var_dep, context.user_model)
                    for var_dep in getattr(dialog, "variable_dependencies", None) or [])
 
+    def explain(self, dialog: "MiniDialog", context: EligibilityContext) -> str:
+        needs = [describe_variable_dependency(var_dep) for var_dep in getattr(dialog, "variable_dependencies", None) or []
+                 if not variable_dependency_met(var_dep, context.user_model)]
+        return f"only runs when {' and '.join(needs)}"
+
 
 @register_rule("narrative_ordering")
 class NarrativeOrderingRule(EligibilityRule):
@@ -259,6 +277,13 @@ class NarrativeOrderingRule(EligibilityRule):
                 done.add(sibling_position)
         return position not in done and earlier <= done
 
+    def explain(self, dialog: "MiniDialog", context: EligibilityContext) -> str:
+        completed = set(context.completed_ids)
+        if any(d.dialog_id in completed for d in chapter_versions(dialog, context.registry)
+               if d.dialog_id != dialog.dialog_id):
+            return f"another version of this chapter of the story {dialog.thread!r} is already done"
+        return f"an earlier chapter of the story {dialog.thread!r} is not done yet"
+
 
 class EligibilityPolicy:
     def __init__(self, rules: Optional[List[EligibilityRule]] = None):
@@ -283,3 +308,10 @@ def is_dialog_eligible(dialog: "MiniDialog", context: "AgendaContext",
     """
     effective_policy = policy or EligibilityPolicy(list(getattr(type(dialog), "DEFAULT_ELIGIBILITY", [])))
     return effective_policy.is_eligible(dialog, context)
+
+
+def ineligibility_reasons(dialog: "MiniDialog", context: "AgendaContext",
+                          policy: Optional[EligibilityPolicy] = None) -> List[str]:
+    """Why `dialog` cannot run right now, one reason per rule that is not met. Empty when it can."""
+    rules = policy.rules if policy else list(getattr(type(dialog), "DEFAULT_ELIGIBILITY", []))
+    return [rule.explain(dialog, context) for rule in rules if not rule.is_eligible(dialog, context)]

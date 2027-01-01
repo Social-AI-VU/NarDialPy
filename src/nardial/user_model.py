@@ -46,6 +46,12 @@ _REQUEST_TIMEOUT = 5.0
 _KEY_COMPLETED_DIALOGS = "_completed_dialogs"
 _KEY_TOPICS_OF_INTEREST = "_topics_of_interest"
 _KEY_LAST_UPDATED = "_last_updated"
+_CONTINUITY_KEYS = (_KEY_COMPLETED_DIALOGS, _KEY_TOPICS_OF_INTEREST, _KEY_LAST_UPDATED)
+
+
+def variables_only(values: Dict[str, Any]) -> Dict[str, Any]:
+    """The participant's variables in ``values``, without the continuity fields stored next to them."""
+    return {k: v for k, v in values.items() if k not in _CONTINUITY_KEYS}
 
 
 class UserModel:
@@ -191,15 +197,13 @@ class UserModel:
         """Persist the topics of interest for this participant."""
         self[_KEY_TOPICS_OF_INTEREST] = list(topics)
 
-    def save_continuity(self, completed_dialogs: List[str], topics_of_interest: List[str],
-                        replace: bool = False) -> None:
+    def save_continuity(self, completed_dialogs: List[str], topics_of_interest: List[str]) -> None:
         """Persist all continuity fields (completed_dialogs, topics, metadata) in one write.
 
         When the participant's first read failed, the given lists lack what earlier sessions stored.
         The stored lists are then read again and added to, or left as they are if that fails too.
-        ``replace=True`` always overwrites them.
         """
-        if self._datastore and self._pid and not self._first_read_ok and not replace:
+        if self._datastore and self._pid and not self._first_read_ok:
             self._failing = False  # try reading again
             self._ensure_loaded()
             if self._failing:
@@ -215,6 +219,56 @@ class UserModel:
             _KEY_TOPICS_OF_INTEREST: list(topics_of_interest),
             _KEY_LAST_UPDATED: datetime.now(timezone.utc).isoformat(),
         })
+
+    # ---- replacing everything that is stored, for a participant who starts over ----
+
+    @property
+    def has_datastore(self) -> bool:
+        """Whether the values are stored in the Redis datastore, and not only in memory."""
+        return self._datastore is not None
+
+    def restore_variables(self, variables: Dict[str, Any]) -> None:
+        """Put variables of earlier sessions in memory, without sending them to the datastore."""
+        self._cache.update(variables)
+
+    def stored_values(self) -> Dict[str, Any]:
+        """Everything stored for this participant. Unlike `as_dict()`, raises when it cannot be read."""
+        if not self._datastore or not self._pid:
+            return dict(self._cache)
+        try:
+            keyvalues = self._request(GetScopedRecordRequest(scope_id=self._pid)).keyvalues
+        except Exception as e:
+            raise RuntimeError(f"Could not read the user model from the Redis datastore: {e}") from e
+        return {k: self._decode_value(v) for k, v in keyvalues.items()}
+
+    def replace_all(self, variables: Dict[str, Any], completed_dialogs: List[str],
+                    topics_of_interest: List[str]) -> None:
+        """Replace everything stored for this participant; what is not given here is removed.
+
+        Raises a RuntimeError when the datastore could not be changed, or still has old values after it.
+        """
+        values = {
+            **variables_only(variables),
+            _KEY_COMPLETED_DIALOGS: list(completed_dialogs),
+            _KEY_TOPICS_OF_INTEREST: list(topics_of_interest),
+            _KEY_LAST_UPDATED: datetime.now(timezone.utc).isoformat(),
+        }
+        if self._datastore and self._pid:
+            old_keys = [k for k in self.stored_values() if k not in values]
+            try:
+                if old_keys:
+                    self._request(DeleteScopedKeyValuesRequest(scope_id=self._pid, keys=old_keys))
+                self._request(SetScopedKeyValuesRequest(
+                    scope_id=self._pid, keyvalues={k: self._encode_value(v) for k, v in values.items()}))
+            except Exception as e:
+                raise RuntimeError(f"Could not replace the user model in the Redis datastore: {e}") from e
+            left = [k for k in self.stored_values() if k not in values]
+            if left:
+                raise RuntimeError(f"The Redis datastore still has old values: {', '.join(map(str, left))}")
+            self._first_read_ok = True
+        self._cache = values
+        self._unsaved = {}
+        self._failing = False
 
     # Mapping protocol
     def __getitem__(self, key: str) -> Any:

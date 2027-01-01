@@ -267,6 +267,11 @@ class MiniDialog:
         if getattr(move, 'set_variable', None):
             self.user_model[move.set_variable] = self.extract_open_value(answer)
 
+    def _store_choice(self, move, choice: str):
+        """Store one of the move's own options as it is written, so that a value of several words stays whole."""
+        if choice and getattr(move, 'set_variable', None):
+            self.user_model[move.set_variable] = choice
+
     def _store_interests(self, move, answer: str):
         if answer and getattr(move, 'add_interest_from_answer', False):
             self.add_interest(self.topics_of_interest, answer)
@@ -292,7 +297,7 @@ class MiniDialog:
         if m:
             return m.group(1).strip()
         # Fallback: pick the last alphabetic-ish token
-        tokens = re.findall(r"[A-Za-z][A-Za-z\-']+", text)
+        tokens = re.findall(r"[^\W\d_](?:[^\W\d_]|[\-'])+", text)
         if tokens:
             return tokens[-1]
         return text
@@ -596,7 +601,7 @@ class MiniDialog:
         logger.info(f"User answered: {answer}")
 
         # store answer if configured
-        self._store_set_variable(move, answer)
+        self._store_choice(move, answer)
         self._store_interests(move, answer)
 
         # Optional LLM-generated followup response
@@ -803,7 +808,7 @@ class MiniDialog:
                 f"Received web input: {value}",
                 value=value,
             )
-            self._store_set_variable(move, value)
+            self._store_choice(move, value)
         except asyncio.TimeoutError:
             self._record_system(
                 MOVE_WAIT_FOR_WEB_INPUT,

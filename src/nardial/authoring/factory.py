@@ -3,7 +3,7 @@ import re
 from typing import Any, Dict, List, Type
 
 from nardial.dialog_types import dialog_type_names, get_dialog_type, register_dialog_type
-from nardial.eligibility import build_rule
+from nardial.eligibility import VALUE_CONDITIONS, build_rule, condition_values
 from nardial.listen_settings import validate_listen_settings
 from nardial.llm_fallbacks import LLM_FOLLOWUP_FALLBACK, validate_llm_fallbacks
 # Importing mini_dialogs registers the built-in dialog types.
@@ -137,6 +137,7 @@ class DialogFactory:
                 out.append({"variable": item, "required": True})
             elif isinstance(item, dict) and item.get("variable"):
                 d = {"variable": str(item["variable"]), "required": bool(item.get("required", True))}
+                d.update({key: copy.deepcopy(item[key]) for key in VALUE_CONDITIONS if key in item})
                 out.append(d)
         return out
 
@@ -165,6 +166,15 @@ class DialogFactory:
                         continue
                     if not isinstance(vd, dict) or "variable" not in vd:
                         errs.append(f"variable_dependencies[{idx}] must be string or object with 'variable'")
+                        continue
+                    conditions = [key for key in VALUE_CONDITIONS if key in vd]
+                    if len(conditions) > 1:
+                        errs.append(f"variable_dependencies[{idx}] must have 'is' or 'is_not', not both")
+                    elif conditions:
+                        values = condition_values(vd)
+                        if not values or not all(isinstance(v, (str, int, float)) and v != "" for v in values):
+                            errs.append(f"variable_dependencies[{idx}].{conditions[0]} must be a value "
+                                        f"or a non-empty list of values (text, number, true or false)")
         # type-specific
         if dialog_cls is not None:
             errs.extend(dialog_cls.validate_doc(doc))

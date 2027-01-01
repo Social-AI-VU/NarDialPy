@@ -40,6 +40,8 @@ Typical use case:
 - The conversation is broken into named dialog blocks (greeting, story, chitchat, goodbye) authored in JSON.
 - Python code wires up the device, credentials, and agenda — the JSON drives the actual content and branching.
 
+**New to NarDial?** Start with the [tutorial](docs/tutorial/README.md), in which you write an interactive story.
+
 Additional community demos are in the [SIC demos repository](https://github.com/Social-AI-VU/sic-demos/tree/main/demos/nardial).
 
 ---

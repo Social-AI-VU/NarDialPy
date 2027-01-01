@@ -40,6 +40,8 @@ Typical use case:
 - The conversation is broken into named dialog blocks (greeting, story, chitchat, goodbye) authored in JSON.
 - Python code wires up the device, credentials, and agenda — the JSON drives the actual content and branching.
 
+**New to NarDial?** Start with the [tutorial](docs/tutorial/README.md), in which you write an interactive story.
+
 Additional community demos are in the [SIC demos repository](https://github.com/Social-AI-VU/sic-demos/tree/main/demos/nardial).
 
 ---
@@ -590,6 +592,14 @@ If saving fails later in the session, a warning names the variables that were no
 agent = ConversationAgent(..., int_config=InteractionConfig(log_to_file=False))
 manager = SessionManager(agent=agent, ..., persist_state=False, print_session_history=False)
 ```
+
+#### Keeping participant data out of Git
+
+NarDial puts a `.gitignore` in `participants/`, `logs/` and the folder of the speech cache (`tts_cache/`). That audio can contain a name that the robot said. Git then ignores the data in these folders, so it does not go to GitHub. You do not have to do anything for this.
+
+- Files that you committed before stay in Git. Remove them with `git rm -r --cached --ignore-unmatch participants logs tts_cache`, and commit that. They are then still in the history of the repository.
+- If the folder already has a `.gitignore`, NarDial does not change it. So you can share prepared audio on purpose, with an own `.gitignore` in `tts_cache/`.
+- Other folders are not protected, such as a copy of the data.
 
 ### Session log
 

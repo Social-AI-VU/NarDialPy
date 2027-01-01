@@ -16,6 +16,7 @@ from nardial.controls import SessionControl
 from nardial.events import EventBus
 from nardial.listen_settings import LISTEN_SETTING_FIELDS, ListenSettings, resolve_listen_settings
 from nardial.log import set_log_level
+from nardial.private_folder import keep_out_of_git
 from nardial.providers.nlu.keywords import match_keywords, yesno_keywords
 from nardial.providers.device import DeviceAdapter, AnimationStyle
 from nardial.providers.device.playback import Playback
@@ -147,6 +148,7 @@ class InteractionOrchestrator:
         set_log_level(int_config.log_level)
         if int_config.log_to_file:
             self.app.set_log_file_path("./logs")
+            keep_out_of_git("./logs")
 
         self.logger.info("SETTING UP BASIC PROCESSING")
 
@@ -190,6 +192,7 @@ class InteractionOrchestrator:
     def start_logging(self, log_id, init_data: dict):
         folder = Path("logs")
         folder.mkdir(parents=True, exist_ok=True)
+        keep_out_of_git(folder)
         log_path = folder / f"{log_id}.log"
         self._log_queue = queue.Queue()
         self._log_thread = Thread(target=self.log_writer, args=(log_path,), daemon=True)

@@ -3,6 +3,11 @@ import os
 import wave
 from json import dumps, load, dump
 
+from nardial.private_folder import keep_out_of_git
+
+# The audio files are named after their key, an MD5 hex digest.
+_AUDIO_FILES = "[0-9a-f]" * 32 + ".wav"
+
 
 class TTSCacher:
     """
@@ -73,6 +78,8 @@ class TTSCacher:
         """
         subfolder = os.path.join(self.tts_cache_dir, tts_key[:self.subfolder_depth])
         os.makedirs(subfolder, exist_ok=True)
+        # The robot can say the name of a participant. Only the cache's own files, because the user chooses the folder.
+        keep_out_of_git(self.tts_cache_dir, [_AUDIO_FILES, os.path.basename(self.tts_cache_map_file), ".gitignore"])
         filename = os.path.join(subfolder, f"{tts_key}.wav")
 
         with wave.open(filename, "wb") as wf:

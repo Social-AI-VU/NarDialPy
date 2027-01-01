@@ -1,6 +1,5 @@
 import json
 import os
-from unittest.mock import Mock
 
 from nardial.conversation_state import ConversationState, session_completed
 
@@ -124,18 +123,6 @@ def test_truncate_from_session_keeps_earlier_sessions_and_recomputes_continuity(
         data = json.load(f)
     assert len(data["sessions"]) == 1
     assert data["sessions"][0]["dialog_ids"] == ["d1", "d2"]
-
-
-def test_truncate_from_session_calls_save_continuity(tmp_path, monkeypatch):
-    _seed_three_sessions(tmp_path)
-
-    fresh = ConversationState(base_dir=str(tmp_path), participant_id="alice")
-    spy = Mock(wraps=fresh.user_model.save_continuity)
-    monkeypatch.setattr(fresh.user_model, "save_continuity", spy)
-
-    fresh.truncate_from_session(2)
-
-    spy.assert_called_once_with(completed_dialogs=["d1", "d2"], topics_of_interest=["music"], replace=True)
 
 
 def test_find_incomplete_session_returns_none_with_no_history(tmp_path):

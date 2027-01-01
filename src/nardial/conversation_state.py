@@ -9,7 +9,7 @@ import re
 import tempfile
 import time
 
-from .user_model import UserModel
+from .user_model import UserModel, variables_only
 from .session_log import now_timestamp
 
 logger = logging.getLogger(__name__)
@@ -89,6 +89,13 @@ def session_completed(session: Union[Session, Dict[str, Any]]) -> bool:
         return True
     return any(ev.get("type") == "session_end" and ev.get("completed") is True
                for ev in data.get("events") or [] if isinstance(ev, dict))
+
+
+def saved_session_number(session: Union[Session, Dict[str, Any]], position: int) -> int:
+    """A session's number. Sessions of earlier versions did not save it: those count by ``position`` (from 1)."""
+    data = session.__dict__ if isinstance(session, Session) else session
+    number = (data.get("metadata") or {}).get("session_number")
+    return number if isinstance(number, int) and not isinstance(number, bool) else position
 
 
 class ConversationState:
@@ -174,6 +181,8 @@ class ConversationState:
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
         self.use_json_file = use_json_file
         self.persist_state = persist_state
+        # Whether variables of this participant can be in the datastore, also when it is not available now.
+        self._expects_datastore = use_redis_datastore and persist_state and participant_id is not None
 
         # Optional shared continuity file.
         self.path = self.base_dir / "conversation_state.json"
@@ -213,9 +222,33 @@ class ConversationState:
             pid_completed, pid_topics = self.load_participant_continuity(participant_id=self.participant_id)
             self.completed_dialogs = list(pid_completed or [])
             self.topics_of_interest = pid_topics or []
+            if self.persist_state and not self.user_model.has_datastore:
+                self.user_model.restore_variables(self._last_saved_variables(self._completed_sessions()))
+        elif self.persist_state and not self.user_model.has_datastore:
+            # No datastore: continue with what the participant file knows of the completed sessions.
+            sessions = self._completed_sessions()
+            self.completed_dialogs = self._collect_dialog_ids(sessions)
+            self.topics_of_interest = self._collect_topics_from_summaries(sessions)
+            self.user_model.restore_variables(self._last_saved_variables(sessions))
         else:
             self.completed_dialogs = list(self.user_model.get_completed_dialogs())
             self.topics_of_interest = self.user_model.get_topics_of_interest()
+
+    def _completed_sessions(self) -> List[Session]:
+        """This participant's saved sessions that completed."""
+        return [Session(**s) for s in self._persisted_sessions_data(self.participant_id) if session_completed(s)]
+
+    @staticmethod
+    def _last_saved_variables(sessions: List[Session]) -> Dict[str, Any]:
+        """The variables at the end of the last of these sessions that saved them.
+
+        They are saved when a session completes, so an interrupted session has none.
+        """
+        for session in reversed(sessions):
+            variables = (session.summary or {}).get("user_model")
+            if isinstance(variables, dict):
+                return variables_only(variables)
+        return {}
 
     def load_participant_continuity(self, participant_id: Optional[str]) -> tuple[set[str], List[str]]:
         safe_id = self._sanitize_participant_id(participant_id)
@@ -274,7 +307,8 @@ class ConversationState:
     def save(self) -> None:
         self.save_participant_transcript(self.participant_id)
 
-    def start_session(self, metadata: Optional[Dict[str, Any]] = None, *, participant_id: Optional[str] = None, run_id: Optional[str] = None) -> str:
+    def start_session(self, metadata: Optional[Dict[str, Any]] = None, *, participant_id: Optional[str] = None, run_id: Optional[str] = None,
+                      session_number: Optional[int] = None) -> str:
         """
         Create and register a new session.
 
@@ -286,6 +320,9 @@ class ConversationState:
             Override participant ID for this session.
         run_id : str, optional
             Identifier for this run.
+        session_number : int, optional
+            Number of this session for the participant, saved in its metadata. Defaults to the number
+            after the participant's last session. Differs from the session ID when a session is repeated.
 
         Returns
         -------
@@ -299,9 +336,33 @@ class ConversationState:
         sid = f"sess_{len(known_ids) + 1:04d}"
         while sid in known_ids:
             sid = f"sess_{int(sid[5:]) + 1:04d}"
+        if session_number is None and participant_id is not None:
+            session_number = (self.last_session_number(participant_id) or 0) + 1
+        if session_number is not None:
+            metadata = {**(metadata or {}), "session_number": session_number}
         session = Session(session_id=sid, participant_id=participant_id, run_id=run_id, metadata=metadata)
         self.sessions.append(session)
         return sid
+
+    def _session_numbers(self, participant_id: Optional[str]) -> Dict[str, int]:
+        """The number of each session of this participant by session ID, saved and in memory, in order."""
+        target_id = self._sanitize_participant_id(participant_id)
+        in_memory = {s.session_id: s.__dict__ for s in self.sessions
+                     if self._sanitize_participant_id(s.participant_id) == target_id}
+        sessions = {s.get("session_id"): s for s in self._persisted_sessions_data(participant_id)}
+        sessions.update(in_memory)
+        return {sid: saved_session_number(s, position) for position, (sid, s) in enumerate(sessions.items(), 1)}
+
+    def last_session_number(self, participant_id: Optional[str]) -> Optional[int]:
+        """Number of the participant's last session, or ``None`` without earlier sessions."""
+        return next(reversed(self._session_numbers(participant_id).values()), None)
+
+    def current_session_number(self) -> int:
+        """Number of the session that was started last (from 1)."""
+        if self.participant_id is None or not self.sessions:
+            return len(self.sessions)  # without a participant, sessions of earlier runs are of other people
+        current = self.sessions[-1]
+        return self._session_numbers(current.participant_id)[current.session_id]
 
     def add_events(self, session_id: str, events: List[Dict[str, Any]]) -> None:
         """
@@ -662,6 +723,10 @@ class ConversationState:
             return {}
         return {"sessions": self._persisted_sessions_data(self.participant_id)}
 
+    def count_sessions(self) -> int:
+        """Number of this participant's persisted sessions, also those that did not complete."""
+        return len(self._load_participant_transcript().get("sessions") or [])
+
     def count_completed_sessions(self) -> int:
         """Number of this participant's persisted sessions that completed (see `session_completed()`).
 
@@ -674,45 +739,101 @@ class ConversationState:
         return sum(1 for s in sessions_data if isinstance(s, dict) and session_completed(s))
 
     def truncate_from_session(self, from_session: int) -> None:
-        """Destructively drop persisted sessions from `from_session` (1-based) onward.
+        """Drop the persisted sessions from session number `from_session` onward.
 
-        Retains only sessions strictly before `from_session`, recomputes
-        `completed_dialogs`/`topics_of_interest` from the retained sessions
-        only, persists the truncated transcript, and pushes the recomputed
-        continuity to the user model -- mirroring the `save_continuity()`
-        call at the end of `end_session()`, so a truncated participant's
-        Redis-backed continuity doesn't keep pointing at dialogs/topics from
-        the sessions that were just dropped.
+        Keeps the sessions before the first one with this number or a higher one. The finished
+        dialogs, topics and variables go back to what they were after the sessions that are kept,
+        in the participant file and in the datastore. The old data is copied first
+        (see `_back_up_participant()`).
 
         Parameters
         ----------
         from_session : int
-            1-based session number. Sessions at this index and beyond are
-            removed; `from_session=1` drops everything.
+            1-based session number; `from_session=1` drops everything.
+
+        Raises
+        ------
+        RuntimeError
+            When the old data cannot be read or copied, or the datastore cannot be changed.
         """
-        data = self._load_participant_transcript()
-        sessions_data = data.get("sessions") or []
-        retained_data = sessions_data[:max(from_session - 1, 0)]
-        retained = [Session(**s) for s in retained_data]
+        sessions_data = self._load_participant_transcript().get("sessions") or []
+        retained = list(itertools.takewhile(
+            lambda item: saved_session_number(item[1], item[0]) < from_session, enumerate(sessions_data, 1)))
+        retained = [Session(**data) for _, data in retained]
+        if retained and not isinstance(retained[-1].summary.get("user_model"), dict):
+            logger.warning("The last session that is kept was interrupted, so it has no saved variables. "
+                           "Using the variables of the last completed session before it, if there is one.")
+        if self._expects_datastore and not self.user_model.has_datastore:
+            logger.warning("The Redis datastore is not available, so variables that are stored there are not reset.")
+        self._reset_to(retained)
+        logger.warning(f"History truncated to {len(retained)} session(s) for "
+                       f"participant_id={self.participant_id!r}; completed_dialogs={self.completed_dialogs}")
+
+    def start_over(self) -> None:
+        """Remove everything of this participant: sessions, finished dialogs, topics and variables.
+
+        The old data is copied first (see `_back_up_participant()`).
+
+        Raises
+        ------
+        RuntimeError
+            When the old data cannot be read, copied or removed. The participant must then not
+            start, because old data could still be there.
+        """
+        if self._expects_datastore and not self.user_model.has_datastore:
+            raise RuntimeError("Cannot start over: the Redis datastore is not available, so variables that are "
+                               "stored there cannot be removed. Start the datastore (run-redis --skip-docker), "
+                               "or use use_redis_datastore=False if this project does not use it.")
+        self._reset_to([])
+        logger.warning(f"Participant {self.participant_id!r} starts over: everything that was stored is removed.")
+
+    def _reset_to(self, retained: List[Session]) -> None:
+        """Make these sessions the participant's whole history, after copying the old data."""
+        backup = self._back_up_participant()
+        if backup is not None:
+            logger.warning(f"The old data of participant {self.participant_id!r} is copied to {backup}")
+
+        completed_dialogs = self._collect_dialog_ids(retained)
+        topics_of_interest = self._collect_topics_from_summaries(retained)
+        # The datastore first: if that fails, the participant file still has everything.
+        self.user_model.replace_all(self._last_saved_variables(retained), completed_dialogs, topics_of_interest)
 
         self.sessions = retained
-        self.completed_dialogs = self._collect_dialog_ids(retained)
-        self.topics_of_interest = self._collect_topics_from_summaries(retained)
-
+        self.completed_dialogs = completed_dialogs
+        self.topics_of_interest = topics_of_interest
         self.save_participant_transcript(self.participant_id, keep_persisted=False)
         if self.use_json_file:
             self.save_state_to_json()
 
-        if self.participant_id is not None:
-            self.user_model.set_participant(self.participant_id)
-            self.user_model.save_continuity(
-                completed_dialogs=list(self.completed_dialogs),
-                topics_of_interest=list(self.topics_of_interest),
-                replace=True,
-            )
+    def _back_up_participant(self) -> Optional[Path]:
+        """Copy the participant's sessions and stored variables to ``participants/backups/``.
 
-        logger.warning(f"History truncated to {len(retained)} session(s) for "
-                       f"participant_id={self.participant_id!r}; completed_dialogs={self.completed_dialogs}")
+        Returns the path of the copy, or ``None`` when there is nothing to copy. Raises a RuntimeError
+        when the old data cannot be read, because it would then be lost.
+        """
+        if not self.persist_state:
+            return None
+        safe_id = self._sanitize_participant_id(self.participant_id)
+        path = self.participants_dir / f"{safe_id}.json"
+        if path.exists():
+            try:
+                json.loads(_retry_while_locked(lambda: path.read_text(encoding="utf-8")))
+            except ValueError as e:
+                raise RuntimeError(f"{path} cannot be read, so it cannot be copied. "
+                                   f"Repair the file or move it to another folder first. ({e})") from e
+        sessions = [Session(**s) for s in self._persisted_sessions_data(self.participant_id)]
+        variables = variables_only(self.user_model.stored_values())
+        if not sessions and not variables:
+            return None
+
+        payload = self._transcript_payload(self.participant_id, [], [s.__dict__ for s in sessions])
+        payload["variables"] = variables
+        name = f"{safe_id}_{datetime.now():%Y-%m-%d_%H-%M-%S}"
+        folder = self.participants_dir / "backups"
+        names = itertools.chain([name], (f"{name}_{n}" for n in itertools.count(2)))
+        backup = next(p for p in (folder / f"{n}.json" for n in names) if not p.exists())
+        self._atomic_write_json(backup, payload, announce=False)
+        return backup
 
     def find_incomplete_session(self) -> Optional[Session]:
         """Return the participant's last persisted session if it never ended.

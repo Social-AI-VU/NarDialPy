@@ -562,9 +562,43 @@ manager = SessionManager(
 manager.run()
 ```
 
-The session continues where it was on the agenda: at the agenda item of the last dialog that started. Agenda items before it are not run again, and a slot continues with what it has left: a slot with `count_max: 3` that already finished 2 dialogs runs 1 more, and a timed slot only runs for its remaining time (worked out from the timestamps in the log). A dialog that was interrupted (a `dialog_start` without a `dialog_end`) does not count as done: it can be picked again and starts from the beginning. Variables (`set_variable`) are kept in Redis; without a running Redis server, a name asked before the stop is not known after it. Pass the same agenda as in the stopped run, since the position is stored as an index into it. Sessions logged by earlier versions (without `agenda_index`) continue after the last plain dialog id on the agenda that already ran.
+The session continues where it was on the agenda: at the agenda item of the last dialog that started. Agenda items before it are not run again, and a slot continues with what it has left: a slot with `count_max: 3` that already finished 2 dialogs runs 1 more, and a timed slot only runs for its remaining time (worked out from the timestamps in the log). A dialog that was interrupted (a `dialog_start` without a `dialog_end`) does not count as done: it can be picked again and starts from the beginning. Variables (`set_variable`) are kept in the Redis datastore; without it, a name asked before the stop is not known after it. Pass the same agenda as in the stopped run, since the position is stored as an index into it. Sessions logged by earlier versions (without `agenda_index`) continue after the last plain dialog id on the agenda that already ran.
 
 See [Developer Flow](docs/DEVELOPER_README.md) for more on session/state handling.
+
+### When a participant returns
+
+Another `participant_id` always gives a new participant. When you run the program again with the same `participant_id`, `returning_participant` decides what happens:
+
+```python
+manager = SessionManager(agent=agent, ..., participant_id="P01", returning_participant="repeat_session")
+```
+
+| Value | What happens |
+|---|---|
+| `"continue"` (default) | The next session. The robot remembers the participant |
+| `"repeat_session"` | The last session again, with the same session number. The robot remembers the participant. The log of the earlier attempt stays |
+| `"start_over"` | Session 1 again. Everything that was stored about this participant is removed: sessions, finished minidialogs, interests and variables |
+
+The session number decides which agenda of a session plan is used.
+
+**Why is a minidialog skipped?** With `"continue"` and `"repeat_session"`, the robot also remembers which minidialogs are done. Chitchat, narrative and LLM minidialogs run only once per participant. Functional ones, such as a greeting, run every time. This is not an error. At the start, the terminal shows the session number and which minidialogs will be skipped. When one is skipped, it shows why:
+
+```text
+Participant 'P01' returns, with 1 earlier session(s). returning_participant='continue'. This is session 2.
+Minidialogs that are already done and will be skipped: pets
+Skipped minidialog pets: already done in an earlier session
+```
+
+To test your program from the beginning each time, use `"start_over"`, or `persist_state=False` with a new `participant_id`.
+
+**Your data is copied first.** Before `"start_over"` removes anything, the old sessions and variables are copied to `participants/backups/<participant_id>_<date>_<time>.json`. To remove a participant completely, for example when they ask for it, delete these copies too. The program stops with an error if the old data cannot be copied or removed. Remove `"start_over"` from your code before you start a study, because it starts over at every run.
+
+**Going back to an earlier session.** `reset_history_from_session=3` removes session 3 and later. The finished minidialogs, interests and variables go back to the end of session 2. The old data is copied first here too. An interrupted session has no saved variables. If the last session that is kept was interrupted, the variables of the last completed session before it are used.
+
+**Without the Redis datastore** (`run-redis --skip-docker`), the robot remembers what is in `participants/<participant_id>.json`. That file only has the variables of sessions that were completed. `"start_over"` then needs `use_redis_datastore=False`, because variables that are still in the datastore cannot be removed.
+
+`"repeat_session"` and `"start_over"` cannot be combined with `resume`, `reset_history_from_session` or `session_index`.
 
 ### Storing session data
 
@@ -574,9 +608,9 @@ These `SessionManager` options are on by default:
 |---|---|
 | `persist_state` | The session log, user model and completed dialogs are only kept in memory: nothing is written to `participants/` or to the Redis datastore. The session cannot be resumed, and the participant's next session does not know which dialogs were done |
 | `print_session_history` | The session history and topics of interest are not printed at the end of the session |
-| `use_redis_datastore` | The user model is kept in memory, without connecting to SIC's Redis datastore component. The session log is still written |
+| `use_redis_datastore` | The user model is kept in memory, without connecting to SIC's Redis datastore component. The session log is still written, and the next session reads the finished minidialogs, interests and variables from it |
 
-By default, a session continues in memory when the Redis datastore is not available, with a warning. For a study where variables must be saved, set `require_redis_datastore=True` (off by default, needs a `participant_id`). `SessionManager` then raises a `RuntimeError` at the start if the user model cannot be read or saved, before the conversation begins:
+By default, a session continues in memory when the Redis datastore is not available, with a warning. It starts with what the participant file has. For a study where variables must be saved, set `require_redis_datastore=True` (off by default, needs a `participant_id`). `SessionManager` then raises a `RuntimeError` at the start if the user model cannot be read or saved, before the conversation begins:
 
 ```python
 manager = SessionManager(agent=agent, ..., participant_id="P01", require_redis_datastore=True)

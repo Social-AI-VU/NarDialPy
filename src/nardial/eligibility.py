@@ -154,27 +154,104 @@ class DependencyMetRule(EligibilityRule):
         return f"needs these minidialogs first: {', '.join(map(str, missing))}"
 
 
+# Keys of a variable dependency that compare the variable's value.
+VALUE_CONDITIONS = ("is", "is_not")
+
+
+def condition_values(var_dep: Dict[str, Any]) -> List[Any]:
+    """The values of a variable dependency's `is` or `is_not` (one value or a list); empty without either."""
+    for key in VALUE_CONDITIONS:
+        if key in var_dep:
+            values = var_dep[key]
+            return list(values) if isinstance(values, (list, tuple, set)) else [values]
+    return []
+
+
+def normalize_value(value: Any) -> str:
+    """Text used to compare values: capitals and outer spaces do not matter, and neither does
+    the type, because a datastore can return a number as text."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip().casefold()
+
+
+def has_conditions(dialog: "MiniDialog") -> bool:
+    """Whether `dialog` needs a variable or a value of one."""
+    return any(var_dep.get("required", True) or condition_values(var_dep)
+               for var_dep in getattr(dialog, "variable_dependencies", None) or [])
+
+
+def chapter_versions(dialog: Optional["MiniDialog"], registry: "DialogRegistry") -> List["MiniDialog"]:
+    """All dialogs at the same thread and position as `dialog`, itself included; empty outside a thread."""
+    thread = getattr(dialog, "thread", None)
+    position = getattr(dialog, "position", None)
+    if thread is None or position is None:
+        return []
+    return [d for d in registry.get_by_attr("thread", thread) if getattr(d, "position", None) == position]
+
+
+def depends_on_version(dialog: "MiniDialog", registry: "DialogRegistry") -> bool:
+    """Whether `dialog` depends on one version of a chapter that has several.
+
+    Any other dependency only sets the order, and says nothing about which version fits.
+    """
+    return any(len(chapter_versions(registry.get_by_id(dep), registry)) > 1
+               for dep in getattr(dialog, "dependencies", None) or [])
+
+
+def version_priority(dialog: "MiniDialog", registry: "DialogRegistry") -> int:
+    """How specific a version of a chapter is; the highest that may run goes first, and 0 is a default version."""
+    return int(has_conditions(dialog)) + int(depends_on_version(dialog, registry))
+
+
+def variable_dependency_met(var_dep: Dict[str, Any], user_model: Dict[str, Any]) -> bool:
+    """Whether the user model meets one variable dependency."""
+    value = user_model.get(var_dep["variable"])
+    required = var_dep.get("required", True)
+    values = condition_values(var_dep)
+    if not values:
+        return bool(value) or not required
+    # False and 0 are values that a condition can ask for, so only these two count as "not set".
+    if value is None or value == "":
+        return not required
+    matches = normalize_value(value) in {normalize_value(v) for v in values}
+    return matches if "is" in var_dep else not matches
+
+
+def describe_variable_dependency(var_dep: Dict[str, Any]) -> str:
+    """Readable form of a variable dependency, e.g. ``path is 'cave' or 'sea'``."""
+    values = " or ".join(repr(v) for v in condition_values(var_dep))
+    if not values:
+        return f"{var_dep['variable']} is set"
+    return f"{var_dep['variable']} {'is' if 'is' in var_dep else 'is not'} {values}"
+
+
 @register_rule("variable_dependency_met")
 class VariableDependencyMetRule(EligibilityRule):
-    """Ineligible unless every required variable dependency is present in the user model."""
+    """Ineligible unless every variable dependency is met by the user model.
+
+    A required variable must be set. With `is` or `is_not` its value must also
+    (not) be one of the given values; if the variable is not required, that
+    only counts once it is set.
+    """
 
     def is_eligible(self, dialog: "MiniDialog", context: EligibilityContext) -> bool:
-        for var_dep in getattr(dialog, "variable_dependencies", None) or []:
-            variable = var_dep["variable"]
-            required = var_dep.get("required", True)
-            if required and not context.user_model.get(variable):
-                return False
-        return True
+        return all(variable_dependency_met(var_dep, context.user_model)
+                   for var_dep in getattr(dialog, "variable_dependencies", None) or [])
 
     def explain(self, dialog: "MiniDialog", context: EligibilityContext) -> str:
-        missing = [d["variable"] for d in getattr(dialog, "variable_dependencies", None) or []
-                   if d.get("required", True) and not context.user_model.get(d["variable"])]
-        return f"these variables are not known yet: {', '.join(map(str, missing))}"
+        needs = [describe_variable_dependency(var_dep) for var_dep in getattr(dialog, "variable_dependencies", None) or []
+                 if not variable_dependency_met(var_dep, context.user_model)]
+        return f"only runs when {' and '.join(needs)}"
 
 
 @register_rule("narrative_ordering")
 class NarrativeOrderingRule(EligibilityRule):
-    """Ineligible if an earlier, not-yet-completed position exists in the same thread.
+    """Ineligible if an earlier position in the same thread is not done yet, or its own position already is.
+
+    Dialogs at the same position are versions of one chapter: the position is
+    done as soon as one of them has been completed. Whether this dialog itself
+    was completed is left to `ExcludeIfSeenRule`.
 
     Duck-types via `getattr(dialog, "thread"/"position", None)` and looks up
     siblings through `context.registry.get_by_attr(...)` rather than
@@ -189,16 +266,23 @@ class NarrativeOrderingRule(EligibilityRule):
             return True
 
         completed = set(context.completed_ids)
+        earlier, done = set(), set()
         for sibling in context.registry.get_by_attr("thread", thread):
             sibling_position = getattr(sibling, "position", None)
-            if sibling_position is None:
+            if sibling_position is None or sibling.dialog_id == dialog.dialog_id:
                 continue
-            if sibling_position < position and sibling.dialog_id not in completed:
-                return False
-        return True
+            if sibling_position < position:
+                earlier.add(sibling_position)
+            if sibling.dialog_id in completed:
+                done.add(sibling_position)
+        return position not in done and earlier <= done
 
     def explain(self, dialog: "MiniDialog", context: EligibilityContext) -> str:
-        return f"an earlier part of the story {getattr(dialog, 'thread', None)!r} is not done yet"
+        completed = set(context.completed_ids)
+        if any(d.dialog_id in completed for d in chapter_versions(dialog, context.registry)
+               if d.dialog_id != dialog.dialog_id):
+            return f"another version of this chapter of the story {dialog.thread!r} is already done"
+        return f"an earlier chapter of the story {dialog.thread!r} is not done yet"
 
 
 class EligibilityPolicy:

@@ -8,7 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from nardial.agenda.items import AgendaContext
+from nardial.authoring import load_dialog_registry
 from nardial.conversation_state import ConversationState
+from nardial.eligibility import ineligibility_reasons
 from nardial.session_manager import SessionManager
 
 DIALOGS = [
@@ -266,3 +269,26 @@ def test_says_which_session_it_is_and_why_a_dialog_is_skipped(start, storage, ca
     assert "This is session 2" in caplog.text
     assert "already done and will be skipped: pets" in caplog.text
     assert "Skipped minidialog pets: already done in an earlier session" in caplog.text
+
+
+def test_reason_for_skipping_a_version_of_a_chapter(tmp_path):
+    def chapter(dialog_id, position, **fields):
+        return {"id": dialog_id, "type": "narrative", "thread": "story", "position": position,
+                "moves": [{"type": "say", "text": "..."}], **fields}
+
+    path = tmp_path / "story.json"
+    path.write_text(json.dumps([
+        chapter("start", 1),
+        chapter("cave", 2, variable_dependencies=[{"variable": "path", "is": "cave"}]),
+        chapter("home", 2),
+    ]), encoding="utf-8")
+    registry, _ = load_dialog_registry(str(path))
+
+    def reasons(dialog_id, completed, **variables):
+        context = AgendaContext(registry=registry, completed_ids=completed, user_model=variables)
+        return ineligibility_reasons(registry.get_by_id(dialog_id), context)
+
+    assert reasons("home", []) == ["an earlier chapter of the story 'story' is not done yet"]
+    assert reasons("cave", ["start"], path="sea") == ["only runs when path is 'cave'"]
+    assert reasons("home", ["start", "cave"]) == ["another version of this chapter of the story 'story' is already done"]
+    assert reasons("cave", ["start"], path="cave") == []

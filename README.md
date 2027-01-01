@@ -40,6 +40,8 @@ Typical use case:
 - The conversation is broken into named dialog blocks (greeting, story, chitchat, goodbye) authored in JSON.
 - Python code wires up the device, credentials, and agenda — the JSON drives the actual content and branching.
 
+**New to NarDial?** Start with the [tutorial](docs/tutorial/README.md), in which you write an interactive story.
+
 Additional community demos are in the [SIC demos repository](https://github.com/Social-AI-VU/sic-demos/tree/main/demos/nardial).
 
 ---
@@ -625,6 +627,14 @@ agent = ConversationAgent(..., int_config=InteractionConfig(log_to_file=False))
 manager = SessionManager(agent=agent, ..., persist_state=False, print_session_history=False)
 ```
 
+#### Keeping participant data out of Git
+
+NarDial puts a `.gitignore` in `participants/`, `logs/` and the folder of the speech cache (`tts_cache/`). That audio can contain a name that the robot said. Git then ignores the data in these folders, so it does not go to GitHub. You do not have to do anything for this.
+
+- Files that you committed before stay in Git. Remove them with `git rm -r --cached --ignore-unmatch participants logs tts_cache`, and commit that. They are then still in the history of the repository.
+- If the folder already has a `.gitignore`, NarDial does not change it. So you can share prepared audio on purpose, with an own `.gitignore` in `tts_cache/`.
+- Other folders are not protected, such as a copy of the data.
+
 ### Session log
 
 Everything that happens in a session is logged in `participants/<participant_id>.json`. The file is saved after every event, so if you stop the interaction at any point (Ctrl+C, a crash, closing the terminal) it still holds everything up to that moment. After Ctrl+C or a crash the last event is `session_end` with the reason; if the program is killed outright (closing the window, or PyCharm's stop button on Windows) there is no `session_end` at all. To stop a session cleanly from PyCharm, run it in PyCharm's Terminal (`python main.py`) and press Ctrl+C. After Ctrl+C the program ends within `SessionManager.STOP_GRACE_SECONDS` (5 s) even if the shutdown hangs, and pressing Ctrl+C again ends it at once. A session that did not complete is what `resume=True` looks for. Each new session is added to the same file, after the sessions of earlier runs.
@@ -729,7 +739,7 @@ Every dialog has the following shared fields:
 | `type` | string | ✅ | Dialog type: `"functional"`, `"chitchat"`, `"narrative"`, `"llm_based"`, or a [custom type](#custom-dialog-types) |
 | `moves` | array | ✅ | Ordered list of move objects the robot will perform |
 | `dependencies` | array of strings | | Dialog IDs that must have been completed before this dialog may run |
-| `variable_dependencies` | array | | Variables that must exist in the user model before this dialog may run |
+| `variable_dependencies` | array | | Variables that must exist in the user model, or must have a certain value, before this dialog may run. See [Depending on an earlier answer](#depending-on-an-earlier-answer). Functional dialogs ignore this field |
 | `prerequisites` | array | | Actions run just before the dialog's first move: call a registered Python function, or set user-model variables (see [below](#optional-top-level-prerequisites)) |
 
 Example: 
@@ -743,6 +753,29 @@ Example:
   ]
 }
 ```
+
+##### Depending on an earlier answer
+
+Each entry of `variable_dependencies` is a variable name, or an object:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `variable` | string | ✅ | Name of the variable, for example one stored with `set_variable` |
+| `is` | value or array | | The dialog may only run when the variable has this value, or one of these values |
+| `is_not` | value or array | | The dialog may only run when the variable has another value. Use `is` or `is_not`, not both |
+| `required` | boolean | | If `true` (default), the variable must be set, also for `is_not`. If `false`, the dialog may also run when it is not set |
+
+```json
+"variable_dependencies": [
+  "first_name",
+  { "variable": "path", "is": ["cave", "deep sea"] },
+  { "variable": "likes_scary", "is_not": "no" }
+]
+```
+
+All entries must fit. Capitals do not matter, and the number `4` is the same as the text `"4"`. Variables are kept for later sessions when Redis is used, so a dialog can depend on an answer from an earlier session.
+
+The best questions for a decision are `ask_options`, `ask_yesno` (stores `yes`, `no` or `dontknow`) and `wait_for_web_input`, because their values are known. `ask_open` and `keyboard_input` only store the last word of an answer.
 
 ---
 
@@ -874,7 +907,7 @@ Short, theme-based conversations on everyday topics. Chitchat dialogs can be see
 
 #### 3. `narrative`
 
-Story-based dialogs that belong to a named thread and must be delivered in a specific order. Use `position` to sequence them and `dependencies` to enforce ordering.
+Story-based dialogs that belong to a named thread and must be delivered in a specific order. Use `position` to sequence them and `dependencies` to enforce ordering. Dialogs with the same `position` are versions of one chapter, see [Several versions of one chapter](#several-versions-of-one-chapter).
 
 | Extra field | Type | Required | Description |
 |---|---|---|---|
@@ -911,6 +944,60 @@ Story-based dialogs that belong to a named thread and must be delivered in a spe
   ]
 }
 ```
+
+##### Several versions of one chapter
+
+Narrative dialogs with the same `thread` and `position` are versions of one chapter. Only one of them runs, and then the story continues with the next position. The other versions are not offered any more, also not in a later session.
+
+In this example the participant chooses a path in chapter 1, and the answer picks the version of chapter 2:
+
+```json
+[
+  {
+    "id": "story_start", "type": "narrative", "thread": "story", "position": 1,
+    "moves": [
+      { "type": "ask_options", "text": "Shall we go to the cave or to the deep sea?",
+        "options": ["cave", "deep sea"], "set_variable": "path" }
+    ]
+  },
+  {
+    "id": "story_cave", "type": "narrative", "thread": "story", "position": 2,
+    "variable_dependencies": [{ "variable": "path", "is": "cave" }],
+    "moves": [{ "type": "say", "text": "It is dark in the cave." }]
+  },
+  {
+    "id": "story_sea", "type": "narrative", "thread": "story", "position": 2,
+    "variable_dependencies": [{ "variable": "path", "is": "deep sea" }],
+    "moves": [{ "type": "say", "text": "The water is cold." }]
+  },
+  {
+    "id": "story_home", "type": "narrative", "thread": "story", "position": 2,
+    "moves": [{ "type": "say", "text": "Let's stay at home today." }]
+  },
+  {
+    "id": "story_end", "type": "narrative", "thread": "story", "position": 3,
+    "moves": [{ "type": "say", "text": "What an adventure!" }]
+  }
+]
+```
+
+Run the thread with a `narrative_slot` on the agenda. It picks a version like this:
+
+1. A version that fits what happened earlier goes first. It has `variable_dependencies` that fit, or `dependencies` on one version of an earlier chapter. A version with both goes before a version with one of them.
+2. Otherwise it takes the default version: one without these conditions. Here that is `story_home`, for example when the question was not answered.
+3. If several versions are left, one of them is picked at random.
+4. If no version fits and there is no default, the story stops at this chapter with a warning in the log. It continues in a later session if a version fits by then. Always add a default version to prevent this.
+
+So a path can also go on without a variable. With `"dependencies": ["story_cave"]`, a version of chapter 3 is used after `story_cave`. A dependency on a dialog that is not one of several versions, such as `story_start`, only sets the order and gives no priority.
+
+With plain dialog ids on the agenda instead of a slot, the first version on the agenda that may run is used. Put the default version last.
+
+NarDial warns when it loads a story that may not continue:
+
+- A chapter with conditions has no default version.
+- A condition uses a variable that no dialog sets, or a value that the questions cannot give.
+- A condition is on a dialog type that ignores `variable_dependencies`.
+- A chapter depends on a dialog that does not exist, or on only one version of an earlier chapter.
 
 ---
 
@@ -1018,8 +1105,8 @@ To limit which chitchat types a `chitchat_slot` may choose, give it `include_typ
 |---|---|---|
 | `exclude_if_seen` | `scope`: `"participant"` (default) or `"session"` | it hasn't been completed before (by this participant, or in this session) |
 | `dependency_met` | | every dialog in its `dependencies` has been completed |
-| `variable_dependency_met` | | every required variable in its `variable_dependencies` is set in the user model |
-| `narrative_ordering` | | every earlier `position` in its `thread` has been completed |
+| `variable_dependency_met` | | every required variable in its `variable_dependencies` is set in the user model, and every `is` / `is_not` in it fits the value |
+| `narrative_ordering` | | every earlier `position` in its `thread` has been completed (one version is enough), and no other version at its own `position` has |
 
 **Your own rules.** Any other rule is written in Python and registered under a name, which `add_rules` can then use. Settings from the JSON are passed to the constructor:
 
@@ -1090,7 +1177,7 @@ Asks a free-text question and listens for any spoken reply. The answer can be st
 |---|---|---|---|
 | `type` | string | ✅ | `"ask_open"` |
 | `text` | string | ✅ | The question to ask |
-| `set_variable` | string | | Stores the extracted answer in the user model under this name. If the NLU provider returns an entity (e.g. a Dialogflow parameter), the entity is stored instead |
+| `set_variable` | string | | Stores the extracted answer in the user model under this name: the part between quotes, or else the last word ("my favorite animal is a zebra" gives `zebra`, and "the deep sea" gives `sea`). If the NLU provider returns an entity (e.g. a Dialogflow parameter), the entity is stored instead |
 | `context` | string | | Dialogflow input context to activate while listening (lifespan 1), so intents for this question can match and return their entities. Ignored by providers without intent support (Whisper, keyboard) |
 | `outcomes` | object | | Maps answer values to outcome labels. Use `"*"` as a wildcard for any non-empty answer. |
 | `default_outcome` | string | | Outcome label when no answer or no match is found |
@@ -1156,7 +1243,7 @@ Presents a multiple-choice question. The selected option drives branching and ca
 | `type` | string | ✅ | `"ask_options"` |
 | `text` | string | ✅ | The question to ask |
 | `options` | array of strings | ✅ | The choices presented to the user |
-| `set_variable` | string | | Stores the selected option in the user model |
+| `set_variable` | string | | Stores the selected option in the user model, exactly as it is written in `options` |
 | `outcomes` | object | | Maps option values to outcome labels |
 | `default_outcome` | string | | Outcome label when nothing matches |
 | `add_interest_from_variable` | string | | After storing, adds the named variable's value as a topic of interest |

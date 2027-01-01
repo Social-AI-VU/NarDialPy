@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 from nardial.agenda.periodic import PeriodicInsert
 from nardial.agenda.slot_bounds import SlotBounds
-from nardial.eligibility import EligibilityPolicy, is_dialog_eligible
+from nardial.eligibility import (
+    EligibilityPolicy, describe_variable_dependency, is_dialog_eligible, variable_dependency_met, version_priority,
+)
 from nardial.mini_dialogs import DialogType, LLMDialog
 
 if TYPE_CHECKING:
@@ -75,8 +77,12 @@ class DialogRef(AgendaItem):
 class NarrativeSlot(AgendaItem):
     """Resolves to the lowest-position eligible dialog in `thread`.
 
-    Ties (multiple eligible dialogs at the same lowest position) are broken
-    randomly.
+    Dialogs at the same position are versions of one chapter. A version
+    that fits because of its `variable_dependencies`, or because it depends on
+    one version of an earlier chapter, goes before a default version, and one
+    with both goes first (see `version_priority`). Remaining ties are broken
+    randomly. When no version fits, the story waits at that position and a
+    warning says why.
     """
 
     def __init__(self, thread: str, bounds: Optional[SlotBounds] = None,
@@ -96,12 +102,38 @@ class NarrativeSlot(AgendaItem):
         eligible = [d for d in candidates if is_dialog_eligible(d, context, self.eligibility_policy)]
         positioned = [d for d in eligible if getattr(d, "position", None) is not None]
         if not positioned:
-            logger.warning("NarrativeSlot(thread=%r): no eligible candidates", self.thread)
+            self._log_no_candidates(candidates, context)
             return None
 
         min_position = min(d.position for d in positioned)
         lowest = [d for d in positioned if d.position == min_position]
-        return random.choice(lowest)
+        priorities = [version_priority(d, context.registry) for d in lowest]
+        return random.choice([d for d, priority in zip(lowest, priorities) if priority == max(priorities)])
+
+    def _log_no_candidates(self, candidates: List["MiniDialog"], context: AgendaContext) -> None:
+        """Log whether the story is finished or stuck, and if stuck, what each version still needs."""
+        completed = set(context.completed_ids)
+        positions = {d.position for d in candidates if getattr(d, "position", None) is not None}
+        waiting = positions - {getattr(d, "position", None) for d in candidates if d.dialog_id in completed}
+        if not waiting:
+            if positions:
+                logger.info("NarrativeSlot(thread=%r): the story is finished", self.thread)
+            else:
+                logger.warning("NarrativeSlot(thread=%r): no eligible candidates", self.thread)
+            return
+
+        position = min(waiting)
+        reasons = []
+        for dialog in candidates:
+            if getattr(dialog, "position", None) != position:
+                continue
+            needs = [f"dialog {dep!r} completed" for dep in dialog.dependencies if dep not in completed]
+            needs += [f"{describe_variable_dependency(var_dep)} (now {context.user_model.get(var_dep['variable'])!r})"
+                      for var_dep in dialog.variable_dependencies
+                      if not variable_dependency_met(var_dep, context.user_model)]
+            reasons.append(f"{dialog.dialog_id!r} needs {' and '.join(needs) or 'another eligibility rule to allow it'}")
+        logger.warning("NarrativeSlot(thread=%r): the story cannot continue, no dialog at position %s can run: %s",
+                       self.thread, position, "; ".join(reasons))
 
 
 def _as_name_list(names: Union[str, List[str], None]) -> Optional[List[str]]:

@@ -17,6 +17,8 @@ import os
 from collections import defaultdict
 from html import escape
 
+from nardial.eligibility import condition_values, describe_variable_dependency
+
 logger = logging.getLogger(__name__)
 
 
@@ -115,7 +117,8 @@ def render_dialog(d: dict) -> str:
         def vd_to_str(v):
             if isinstance(v, dict):
                 req = v.get("required")
-                return f"{v.get('variable')}" + (" (required)" if req else "")
+                condition = describe_variable_dependency(v) if condition_values(v) else f"{v.get('variable')}"
+                return condition + (" (required)" if req else "")
             return str(v)
         meta_bits.append("variable_dependencies: " + ", ".join(f"<code>{escape(vd_to_str(x))}</code>" for x in vdeps))
 

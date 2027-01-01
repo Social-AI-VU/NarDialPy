@@ -25,9 +25,8 @@ dist
 conf/google/*.json
 conf/openai/.openai_env
 
-# Ignore participants data
-participants/*
-examples/participants/*
+# Ignore participants data, in every folder
+participants/
 
 # Ignore cache (TTS audio is cached wherever a script is run from)
 tts_cache/

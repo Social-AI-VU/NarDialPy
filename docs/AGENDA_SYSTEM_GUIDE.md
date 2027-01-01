@@ -24,10 +24,22 @@ Every dialog is checked against a small set of rules before it's offered. In pla
 |---|---|---|
 | Already seen | Has this exact dialog already run (for this participant, or already in this session)? | Narrative, chitchat, LLM dialogs — **not** functional dialogs like greetings/farewells, which are allowed to repeat every session on purpose |
 | Dependencies met | Have the other dialogs this one lists in `dependencies` already completed? | Every dialog type |
-| Variables present | Does the user model already have the information this dialog needs (from `variable_dependencies`)? | Every dialog type |
-| Story order | Is it this dialog's turn — have all earlier steps in its `thread` completed? | Narrative dialogs only |
+| Variables present | Does the user model already have the information this dialog needs, with the right value if it asks for one (from `variable_dependencies`)? | Narrative, chitchat, LLM dialogs |
+| Story order | Is it this dialog's turn — have all earlier steps in its `thread` completed, and has no other version of this step run? | Narrative dialogs only |
 
 A dialog only gets offered when it passes all the rules that apply to it. This is what makes "give me the next step of this story" safe to ask for repeatedly — the system only ever hands you a step whose prerequisites are actually met.
+
+### Letting a decision pick the next chapter
+
+A story can have several versions of one chapter: give them the same `thread` and `position`, and a different condition in `variable_dependencies`:
+
+```json
+"variable_dependencies": [{ "variable": "path", "is": "cave" }]
+```
+
+A `narrative_slot` then picks the version that fits what the participant decided, also when that was in an earlier session. A version can also follow one version of an earlier chapter, with `"dependencies": ["story_cave"]`. A version without such conditions is the default, for when no other version fits. After one version the story continues with the next position. Without a fitting version and without a default, the story stops there and the log says what each version still needs. NarDial already warns about most of these mistakes when it loads the dialogs, so check the log while you test a story.
+
+See [Several versions of one chapter](../README.md#several-versions-of-one-chapter) in the README for a full example.
 
 ### Agenda items — the "slots" in your session
 

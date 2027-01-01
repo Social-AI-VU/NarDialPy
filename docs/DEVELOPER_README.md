@@ -118,8 +118,10 @@ By default, a dialog is eligible only when:
 
 - Its `dialog_id` has not already been completed (except functional dialogs, which have no `ExcludeIfSeenRule`).
 - Every `dependencies` entry appears in the completed dialog IDs.
-- Every required `variable_dependencies` entry exists in the user model.
-- For `NarrativeDialog`, all earlier dialogs in the same `thread` with lower `position` are completed.
+- Every `variable_dependencies` entry is met by the user model (except functional dialogs, which have no `VariableDependencyMetRule`). A required variable must be set, and `is`/`is_not` compare its value as text, without capitals (`variable_dependency_met()`).
+- For `NarrativeDialog`, every lower `position` in the same `thread` has a completed dialog, and no other dialog at its own `position` is completed. Dialogs at one position are versions of one chapter. This looks at the completions of all sessions, also for a custom type that may run again.
+
+`load_dialog_registry()` runs `check_story()` (`authoring/checks.py`) and logs a warning for each story that may get stuck, such as a chapter without a default version or a condition on a value that no question can give. These are not load errors. Add new checks for authors there.
 
 `SessionManager.run_async()` calls `is_dialog_eligible()` as a final safety-net gate on every dialog `resolve_agenda()` yields. It's a genuine gate, not a redundant check: a plain dialog-id agenda entry resolves via `DialogRef`, which ignores eligibility entirely, so this is what actually skips already-completed dialogs for a `list[str]` agenda. Slot-based agenda items (see below) additionally check eligibility themselves while picking a candidate.
 
@@ -151,7 +153,7 @@ During initialization: dialog JSON is loaded into a `DialogRegistry`; `Conversat
 | JSON `type` | Class | Resolves to |
 | --- | --- | --- |
 | `dialog_ref` (or a bare string) | `DialogRef` | the dialog with that id, or `None` if missing (ignores eligibility) |
-| `narrative_slot` | `NarrativeSlot` | the lowest-position eligible dialog in `thread` (random tiebreak) |
+| `narrative_slot` | `NarrativeSlot` | the lowest-position eligible dialog in `thread`; at one position, the most specific version goes first (`version_priority()`: variable conditions, and a dependency on one of several versions of a chapter), then a random tiebreak. Logs why when the story is stuck |
 | `chitchat_slot` | `ChitchatSlot` | the eligible `ChitchatDialog` with the most topic overlap with `topics_of_interest`; optional `topics_filter`, and `include_types`/`exclude_types` filtering by exact `TYPE_NAME` (exclude wins) |
 | `functional_slot` | `FunctionalSlot` | a random eligible `FunctionalDialog` of `functional_type` |
 | `llm_dialog_ref` | `LLMDialogRef` | a specific `LLMDialog` by id, optionally with `max_turns`/`duration` overrides (shallow-copied) |
@@ -329,6 +331,8 @@ It stores:
 Participant transcripts are written under `participants/<participant_id>.json` in the current working directory by default. When a `participant_id` is provided, continuity is restored through `UserModel` and saved back at the end of the session.
 
 Without a datastore (`UserModel.has_datastore` is false), `restore_participant_state()` reads the completed dialogs, topics and last saved variables from the completed sessions in that file instead. With `persist_state=False` nothing is restored from the file.
+
+`keep_out_of_git()` (`src/nardial/private_folder.py`) puts a `.gitignore` in `participants/`, `logs/` and the speech cache. Call it for every new folder that can hold participant data.
 
 With `persist_state=False` nothing is written to `participants/` and `UserModel` does not use SIC's Redis datastore component; with `use_redis_datastore=False` only the latter. Neither affects SIC's Redis pub/sub connection. `UserModel` connects with `DB_IP`, `DB_PORT` and `DB_PASS` (see `redis_settings.py`), like SIC itself. It tries to connect to the datastore once per process: after a failure, `user_model._datastore_failed` keeps later sessions from waiting for the timeout again. With `require_redis_datastore=True` it always tries, and raises a `RuntimeError` if connecting, reading or a first write fails.
 

@@ -428,7 +428,7 @@ def test_saving_leaves_no_temporary_files(tmp_path):
     sid = state.start_session(participant_id="p1")
     for i in range(3):
         state.record_event(sid, {"timestamp": "2026-05-06 15:47:04", "role": "robot", "type": "say", "text": str(i)})
-    assert [p.name for p in (tmp_path / "participants").iterdir()] == ["p1.json"]
+    assert sorted(p.name for p in (tmp_path / "participants").iterdir()) == [".gitignore", "p1.json"]
 
 
 # --- Making sure Ctrl+C stops the program -------------------------------------------

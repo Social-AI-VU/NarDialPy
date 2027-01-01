@@ -9,6 +9,7 @@ import re
 import tempfile
 import time
 
+from .private_folder import keep_out_of_git
 from .user_model import UserModel, variables_only
 from .session_log import now_timestamp
 
@@ -200,6 +201,7 @@ class ConversationState:
         self.participants_dir = self.base_dir / "participants"
         if self.persist_state:
             self.participants_dir.mkdir(parents=True, exist_ok=True)
+            keep_out_of_git(self.participants_dir)
 
         if self.use_json_file:
             self.load_state_from_json()

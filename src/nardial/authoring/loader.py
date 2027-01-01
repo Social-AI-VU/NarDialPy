@@ -1,11 +1,15 @@
 import json
+import logging
 import os
 from typing import Any, Dict, List, Tuple, Type
 
+from nardial.authoring.checks import check_story
 from nardial.authoring.factory import DialogFactory, DialogTypeFactory
 from nardial.dialog_registry import DialogRegistry
 from nardial.dialog_types import get_dialog_type
 from nardial.mini_dialogs import MiniDialog
+
+logger = logging.getLogger(__name__)
 
 
 def _load_json_file(path: str) -> List[Dict[str, Any]]:
@@ -108,10 +112,13 @@ def load_dialog_registry(path_or_dir: str) -> Tuple[DialogRegistry, List[str]]:
     """Load dialogs from a JSON file or directory and build a DialogRegistry.
 
     Returns (registry, errors); per-file/per-doc errors are collected the
-    same way as `load_dialogs` and never raise.
+    same way as `load_dialogs` and never raise. Likely authoring mistakes that
+    could stop a story are logged as warnings (see `check_story`).
     """
     dialogs, errors = load_dialogs(path_or_dir)
     registry = DialogRegistry.build(dialogs)
+    for warning in check_story(registry):
+        logger.warning(f"Check your dialogs: {warning}")
     return registry, errors
 
 

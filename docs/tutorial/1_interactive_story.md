@@ -345,5 +345,6 @@ With `persist_state=False` and `log_to_file=False`, NarDial saves nothing that t
 
 ## What to do next
 
+- [Part 2: a robot that remembers](2_a_robot_that_remembers.md) continues with this story, in a second session.
 - [The agenda guide](../AGENDA_SYSTEM_GUIDE.md) explains all the ways to choose the next minidialog.
 - [Defining Dialogs in JSON](../../README.md#defining-dialogs-in-json) has all types and moves.

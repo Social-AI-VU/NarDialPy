@@ -1227,7 +1227,7 @@ Asks a free-text question and listens for any spoken reply. The answer can be st
 | `outcomes` | object | | Maps answer values to outcome labels. Use `"*"` as a wildcard for any non-empty answer. |
 | `default_outcome` | string | | Outcome label when no answer or no match is found |
 | `add_interest_from_answer` | boolean | | If `true`, adds the answer to the user's topics of interest |
-| `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence after the user replies |
+| `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence after the user replies. Can contain `%variable%` placeholders. See [LLM follow-ups](#llm-follow-ups) |
 | `llm_followup_fallback` | string or array of strings | | What the robot says when the LLM gives no follow-up sentence. See [When the LLM fails](#when-the-llm-fails) |
 | `llm_extract_entity` | boolean | | If `true`, the LLM extracts the key entity from the answer (e.g. `"dog"` from `"my favorite animal is a dog"`) before it is stored; unrelated answers store nothing. Default `false` |
 | `timeout` | number | | Seconds to listen for an answer. Defaults to `InteractionConfig(listen_timeout=...)` (10 s) |
@@ -1268,7 +1268,7 @@ The robot asks the question again when the answer is not clear. This also works 
 | `outcomes` | object | | Maps `"yes"` / `"no"` / `"dontknow"` to outcome labels |
 | `default_outcome` | string | | Outcome label used as fallback |
 | `add_interest` | string | | Topic added to interest list when the user answers `"yes"` |
-| `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence |
+| `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence. Can contain `%variable%` placeholders. See [LLM follow-ups](#llm-follow-ups) |
 | `llm_followup_fallback` | string or array of strings | | What the robot says when the LLM gives no follow-up sentence. See [When the LLM fails](#when-the-llm-fails) |
 | `timeout` | number | | Seconds to listen for an answer. Defaults to `InteractionConfig(listen_timeout=...)` (10 s) |
 | `keyword_shortcut` | boolean | | Stop listening as soon as a short yes/no/don't know synonym is recognised. Overrides `InteractionConfig`; see [Keyword shortcut](#keyword-shortcut-for-short-answers) |
@@ -1299,7 +1299,7 @@ Presents a multiple-choice question. The selected option drives branching and ca
 | `outcomes` | object | | Maps option values to outcome labels |
 | `default_outcome` | string | | Outcome label when nothing matches |
 | `add_interest_from_variable` | string | | After storing, adds the named variable's value as a topic of interest |
-| `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence |
+| `llm_followup` | string | | System prompt for an LLM-generated follow-up sentence. Can contain `%variable%` placeholders. See [LLM follow-ups](#llm-follow-ups) |
 | `llm_followup_fallback` | string or array of strings | | What the robot says when the LLM gives no follow-up sentence. See [When the LLM fails](#when-the-llm-fails) |
 | `timeout` | number | | Seconds to listen for an answer. Defaults to `InteractionConfig(listen_timeout=...)` (10 s) |
 | `keyword_shortcut` | boolean | | Stop listening as soon as a short answer naming one of the options is recognised. Overrides `InteractionConfig`; see [Keyword shortcut](#keyword-shortcut-for-short-answers) |
@@ -1318,6 +1318,29 @@ Presents a multiple-choice question. The selected option drives branching and ca
   "default_outcome": "chose_other"
 }
 ```
+
+---
+
+#### LLM follow-ups
+
+With `llm_followup`, the robot reacts to the answer of an `ask_open`, `ask_yesno` or `ask_options` move with a sentence from the LLM.
+
+```json
+{
+  "type": "ask_open",
+  "text": "What do you like to read about?",
+  "set_variable": "interest",
+  "llm_followup": "You are a friendly robot. React in one short sentence, and name something fun about %interest%."
+}
+```
+
+The LLM gets:
+
+- **Your prompt**, with the variables filled in. The variable of the question itself (`set_variable`) works too, if an answer was stored.
+- **The conversation of this session**. What the robot said is sent as `assistant`. What the participant said, typed or chose on the screen is sent as `user`. Other events, such as animations and waits, are not sent.
+- **The last answer**, as the words that were heard. For "yeah sure" on an `ask_yesno`, the LLM gets "yeah sure" and not `yes`. To give it the recognised answer too, store it with `set_variable` and use it in the prompt.
+
+When nothing was heard, the LLM gets "(The user did not say anything.)" as the answer.
 
 ---
 

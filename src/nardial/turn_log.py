@@ -1,7 +1,7 @@
 """Times of the robot's speech and of listening, for the session log.
 
 The orchestrator passes one event per listen and per time the robot speaks to its ``on_turn_event``.
-The events have no ``text``: LLM follow-ups use every logged ``text`` as conversation context.
+The events have no ``text``, because nothing was said in them: what was said is in the events of the moves.
 """
 import time
 from contextvars import ContextVar

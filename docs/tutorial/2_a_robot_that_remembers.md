@@ -429,6 +429,7 @@ Check the list of `git status`. The folder `participants` must not be in it.
 
 ## What to do next
 
+- [Part 3: how much do you script?](3_how_much_do_you_script.md) adds a language model to this story.
 - [When a participant returns](../../README.md#when-a-participant-returns) explains all the choices for a study.
 - [Several versions of one chapter](../../README.md#several-versions-of-one-chapter) explains how NarDial picks a version.
 - [The agenda guide](../AGENDA_SYSTEM_GUIDE.md) explains all the ways to choose the next minidialog.

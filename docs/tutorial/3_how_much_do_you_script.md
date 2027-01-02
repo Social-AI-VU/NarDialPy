@@ -288,6 +288,7 @@ git push
 
 ## What to do next
 
+- [Part 4: speak and listen](4_speak_and_listen.md) lets you talk with Nova, on your computer or on a robot.
 - [When the LLM fails](../../README.md#when-the-llm-fails) explains the texts for when the model gives no answer.
 - [`ask_llm`](../../README.md#ask_llm) and [`llm_based`](../../README.md#4-llm_based) have all settings. An `llm_based`
   minidialog is a conversation with the model without other moves.

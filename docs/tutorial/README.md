@@ -35,6 +35,7 @@ You can mix these in one conversation. The main story is then yours, and there i
    decided before.
 3. [How much do you script?](3_how_much_do_you_script.md): tell the same scene with your own sentences, with a language model,
    and with a mix.
+4. [Speak and listen](4_speak_and_listen.md): talk with Nova in place of typing, on your computer or on a robot.
 
 ## Background
 

@@ -329,6 +329,8 @@ from nardial.providers.nlu.whisper import LocalWhisperNLUProvider
 nlu = LocalWhisperNLUProvider(mic=device.get_mic(), phrase_time_limit=10)
 ```
 
+Whisper gives the text of an answer, and not its meaning. NarDial recognises yes, no and "I don't know" from the text, see [`ask_yesno`](#ask_yesno). Set the language of the dialog for this, for example `InteractionConfig(language="nl")`. The default is English. `LocalWhisperConf(language="nl")` only sets the language that Whisper listens for.
+
 ---
 
 ### Pepper robot
@@ -1208,6 +1210,13 @@ With Dialogflow, give the question a context and annotate the training phrases o
 
 Asks a yes/no question. The detected intent (`"yes"`, `"no"`, `"dontknow"`) drives branching.
 
+An intent from the NLU provider always wins. When there is none, as with local Whisper, NarDial looks at the text, with the synonyms for `InteractionConfig(language=...)`:
+
+- A short answer (at most `keyword_max_words`, 3 by default) must contain a synonym, such as "sure" or "geen idee".
+- A longer answer must start with a clear yes or no, such as "Yes, I would like that". Doubtful answers such as "Yes, but..." do not count.
+
+The robot asks the question again when the answer is not clear. This also works when `keyword_shortcut` is off. To add synonyms, see [Keyword shortcut](#keyword-shortcut-for-short-answers).
+
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `type` | string | ✅ | `"ask_yesno"` |
@@ -1236,7 +1245,7 @@ Asks a yes/no question. The detected intent (`"yes"`, `"no"`, `"dontknow"`) driv
 
 #### `ask_options`
 
-Presents a multiple-choice question. The selected option drives branching and can be stored as a variable.
+Presents a multiple-choice question. The selected option drives branching and can be stored as a variable. Capitals do not matter when the answer is compared with the options.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

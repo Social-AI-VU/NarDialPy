@@ -75,7 +75,7 @@ Dialog eligibility is a composable `EligibilityPolicy` of `EligibilityRule`s (`s
 
 ### Providers are swappable protocol implementations
 
-Each provider role (`device`, `tts`, `nlu`, `llm`, `vector_store`, `screen`, `vad`) has a protocol defined in `src/nardial/providers/<role>/__init__.py`, with one or more concrete adapters beside it (e.g. `DesktopAdapter`/`PepperAdapter`/`NaoAdapter`/`AlphaminiAdapter` for device; `GoogleTTSProvider`/`ElevenLabsTTSProvider`/`NaoqiTTSProvider`/`NullTTSProvider` for TTS). `ConversationAgent` and `InteractionOrchestrator` should only depend on protocol methods, never on a specific implementation — this is what lets the same dialog JSON run unmodified on desktop vs. Pepper, or Google TTS vs. ElevenLabs. New move/dialog code should go through `ConversationAgent`/`InteractionOrchestrator`, not import a concrete provider directly.
+Each provider role (`device`, `tts`, `nlu`, `llm`, `vector_store`, `screen`, `vad`) has a protocol defined in `src/nardial/providers/<role>/__init__.py`, with one or more concrete adapters beside it (e.g. `DesktopAdapter`/`PepperAdapter`/`NaoAdapter`/`AlphaminiAdapter` for device; `GoogleTTSProvider`/`ElevenLabsTTSProvider`/`LocalTTSProvider`/`NaoqiTTSProvider`/`NullTTSProvider` for TTS). `ConversationAgent` and `InteractionOrchestrator` should only depend on protocol methods, never on a specific implementation — this is what lets the same dialog JSON run unmodified on desktop vs. Pepper, or Google TTS vs. ElevenLabs. New move/dialog code should go through `ConversationAgent`/`InteractionOrchestrator`, not import a concrete provider directly.
 
 ### Screen/web input uses an EventBus
 

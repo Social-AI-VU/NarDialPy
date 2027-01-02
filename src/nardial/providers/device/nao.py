@@ -2,7 +2,6 @@ import asyncio
 import random as rand
 from typing import Any
 
-from sic_framework.core.message_python2 import AudioRequest
 from sic_framework.devices import Nao
 from sic_framework.devices.common_naoqi.naoqi_leds import NaoFadeRGBRequest
 from sic_framework.devices.common_naoqi.naoqi_motion import NaoqiAnimationRequest
@@ -10,6 +9,7 @@ from sic_framework.devices.common_naoqi.naoqi_motion_recorder import NaoqiMotion
 from sic_framework.devices.common_naoqi.naoqi_text_to_speech import NaoqiTextToSpeechRequest
 
 from nardial.providers.device import AnimationStyle
+from nardial.providers.device.sic_audio import SICAudioStreaming
 from nardial.turn_log import audio_started
 
 _EXPRESSIVE_ANIMATIONS = [
@@ -68,23 +68,17 @@ _EXPLANATORY_ANIMATIONS = [
 ]
 
 
-class NaoAdapter:
+class NaoAdapter(SICAudioStreaming):
     def __init__(self, device: Nao):
+        super().__init__()
         self._device = device
-        self._speaker = None
-        self._logger = None
 
     def setup(self, logger: Any) -> None:
-        self._speaker = self._device.speaker
-        self._logger = logger
+        self._setup_speaker(self._device.speaker, logger)
         self._logger.info("Device is NAO")
 
     def get_mic(self) -> Any | None:
         return self._device.mic
-
-    def play_audio_bytes(self, audio_bytes: bytes, sample_rate: int) -> None:
-        audio_started()
-        self._speaker.request(AudioRequest(audio_bytes, sample_rate))
 
     def say_natively(self, text: str, language: str = "en", animated: bool = False) -> None:
         audio_started()

@@ -8,6 +8,7 @@ import pytest
 from nardial.controls import SessionControl
 from nardial.conversation_agent import ConversationAgent
 from nardial.conversation_state import ConversationState, session_completed
+from nardial.interaction_orchestrator import InteractionConfig
 from nardial.mini_dialogs import MiniDialog
 from nardial.providers.nlu import NLUResult, INTENT_YESNO_YES
 from nardial.session_log import SessionHistory, nlu_attempt
@@ -64,7 +65,7 @@ def real_agent(monkeypatch):
     orch = Mock()
     orch.say = AsyncMock()
     orch.listen = AsyncMock()
-    orch.interaction_conf.get_yesno_keywords.return_value = None
+    orch.interaction_conf = InteractionConfig()
     monkeypatch.setattr("nardial.conversation_agent.InteractionOrchestrator", Mock(return_value=orch))
     return ConversationAgent(device=Mock(), tts_provider=Mock(), nlu_provider=Mock())
 

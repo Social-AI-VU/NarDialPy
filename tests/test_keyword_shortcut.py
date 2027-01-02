@@ -12,7 +12,7 @@ from nardial.listen_settings import ListenSettings, validate_listen_settings
 from nardial.mini_dialogs import MiniDialog
 from nardial.moves import MoveAskOpen, MoveAskOptions, MoveAskYesNo
 from nardial.providers.nlu import NLUResult, INTENT_YESNO_YES, INTENT_YESNO_NO, INTENT_YESNO_DONTKNOW
-from nardial.providers.nlu.keywords import YESNO_KEYWORDS, match_keywords, yesno_keywords
+from nardial.providers.nlu.keywords import YESNO_KEYWORDS, match_keywords, match_yesno, yesno_keywords
 
 NL = YESNO_KEYWORDS["nl"]
 EN = YESNO_KEYWORDS["en"]
@@ -57,6 +57,7 @@ def test_match_dutch(text, expected):
     ("of course not", INTENT_YESNO_NO),
     ("no", INTENT_YESNO_NO),
     ("not really", INTENT_YESNO_NO),
+    ("that's not right", INTENT_YESNO_NO),  # contains "right", a yes
     ("I don't think so", INTENT_YESNO_NO),
     ("I think so", INTENT_YESNO_YES),
     ("I don't know", INTENT_YESNO_DONTKNOW),
@@ -74,6 +75,26 @@ def test_match_english(text, expected):
 def test_match_rejects_long_answers():
     assert match_keywords("yes but I would rather not", EN, max_words=3) is None
     assert match_keywords("yes but I would rather not", {"yes": ["yes"]}) == "yes"
+
+
+@pytest.mark.parametrize("text,keywords,expected", [
+    ("Yes.", EN, INTENT_YESNO_YES),
+    ("Yes, I would like that.", EN, INTENT_YESNO_YES),
+    ("No, I don't want to do that.", EN, INTENT_YESNO_NO),
+    ("I do not like it", EN, None),  # contains "I do", a yes
+    ("Yes, but I would rather do something else", EN, None),
+    ("Yes, I do not want that", EN, None),
+    ("No, I don't know that one", EN, None),
+    ("Yes, or no, or something", EN, None),
+    ("Ja, dat wil ik wel.", NL, INTENT_YESNO_YES),
+    ("Nee, dat vind ik niet goed.", NL, INTENT_YESNO_NO),
+    ("Ja, dat wil ik niet", NL, None),
+    ("Ja, maar liever morgen", NL, None),
+    ("Ik heb een hond", NL, None),
+    ("Yes, I would like that.", {}, None),  # a language without word lists
+])
+def test_match_yesno_complete_answers(text, keywords, expected):
+    assert match_yesno(text, keywords) == expected
 
 
 def test_match_options_as_labels():
@@ -173,6 +194,30 @@ async def test_ask_yesno_passes_yesno_keywords(agent):
     assert kwargs["listen_type"] == "ask_yesno"
     assert kwargs["keywords"] == NL
     assert kwargs["listen_settings"] == {"keyword_shortcut": False}
+
+
+@pytest.mark.parametrize("transcript,answer,intent", [
+    ("Ja, dat wil ik wel.", "yes", INTENT_YESNO_YES),
+    ("Nee.", "no", INTENT_YESNO_NO),
+    ("Geen idee.", "dontknow", INTENT_YESNO_DONTKNOW),
+])
+async def test_ask_yesno_recognises_text_without_intent(agent, transcript, answer, intent):
+    """Speech recognition such as Whisper gives no intent. The found intent is also in the session log data."""
+    agent.orchestrator.listen.return_value = NLUResult(transcript=transcript)
+    assert await agent.ask_yesno("Q?", listen_settings={"keyword_shortcut": False}) == answer
+    assert agent.last_nlu_result.intent == intent
+    assert [attempt["intent"] for attempt in agent.last_attempts] == [intent]
+
+
+@pytest.mark.parametrize("intent,answer", [(INTENT_YESNO_NO, "no"), ("another_intent", None)])
+async def test_ask_yesno_intent_of_provider_wins_over_text(agent, intent, answer):
+    agent.orchestrator.listen.return_value = NLUResult(transcript="ja", intent=intent)
+    assert await agent.ask_yesno("Q?") == answer
+
+
+async def test_ask_options_ignores_capitals_in_options(agent):
+    agent.orchestrator.listen.return_value = NLUResult(transcript="Ik hou van lezen.")
+    assert await agent.ask_options("Q?", ["Lezen", "Koken"]) == "Lezen"
 
 
 async def test_ask_options_returns_option_matched_by_shortcut(agent):

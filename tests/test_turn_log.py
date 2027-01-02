@@ -74,7 +74,7 @@ async def test_listen_event(nlu, config, keywords, timeout, reason):
         assert datetime.fromisoformat(times[0])
     else:
         assert event["first_transcript_at"] is None
-    assert "text" not in event  # LLM follow-ups would use it as conversation context
+    assert "text" not in event  # what was said is in the event of the move
 
 
 async def test_skipped_listen_has_the_reason():

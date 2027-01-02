@@ -2,8 +2,9 @@ import pytest
 
 from nardial.authoring.factory import DialogFactory
 from nardial.interaction_orchestrator import InteractionConfig
-from nardial.mini_dialogs import MiniDialog, LLMDialog
+from nardial.mini_dialogs import CONVERSATION_START_MESSAGE, NO_ANSWER_MESSAGE, MiniDialog, LLMDialog
 from nardial.moves import MOVE_ASK_LLM, MOVE_ANSWER_LLM, MOVE_LLM_FOLLOWUP
+from nardial.providers.nlu import NLUResult
 
 
 @pytest.mark.asyncio
@@ -139,21 +140,31 @@ async def test_ask_open_llm_followup_generates_response(
 
 
 @pytest.mark.asyncio
-async def test_ask_open_llm_followup_receives_full_conversation_context(
+async def test_llm_followup_gets_variables_and_who_said_what(
         session_history, user_model, topics_of_interest, make_mock_agent):
-    """llm_followup receives the full session history as context."""
+    """The LLM sees the conversation with the right speakers, and the last answer only once."""
     agent = make_mock_agent(
         ask_open_side_effect=["Pizza!"],
         ask_llm_side_effect=["Great choice, pizza is delicious!"],
     )
 
-    # Pre-populate history so LLM receives context
-    session_history.append({"role": "robot", "type": "say", "text": "Let's talk about food."})
+    session_history.extend([
+        {"role": "system", "type": "dialog_start", "dialog_id": "d"},
+        {"role": "robot", "type": "say", "text": "Let's talk about food."},
+        {"role": "robot", "type": "animation", "text": "Played animation. "},
+        {"role": "robot", "type": "ask_yesno", "question": "Are you hungry?"},
+        {"role": "user", "type": "answer_yesno", "text": None},
+        {"role": "system", "type": "timed_wait", "text": "Waited 2 seconds"},
+        {"role": "system", "type": "wait_for_web_input", "text": "Received web input: lunch", "value": "lunch"},
+        {"role": "robot", "type": "custom_speech", "text": "Lunch it is."},
+    ])
+    user_model["name"] = "Sam"
 
     move = {
         'type': 'ask_open',
         'text': 'What is your favorite food?',
-        'llm_followup': 'Be enthusiastic about the user choice.',
+        'set_variable': 'food',
+        'llm_followup': 'Tell %name% something nice about %food%.',
     }
 
     md = MiniDialog('test', moves=[])
@@ -162,8 +173,40 @@ async def test_ask_open_llm_followup_receives_full_conversation_context(
     await md.handle_move_ask_open(move)
 
     call_kwargs = agent.ask_llm.call_args.kwargs
-    # Context should include prior history entries
-    assert any("Let's talk about food." in msg for msg in call_kwargs['context_messages'])
+    assert call_kwargs['system_prompt'] == "Tell Sam something nice about Pizza."
+    assert [(msg.role, msg.content) for msg in call_kwargs['context_messages']] == [
+        ("user", CONVERSATION_START_MESSAGE),
+        ("assistant", "Let's talk about food."),
+        ("assistant", "Are you hungry?"),
+        ("user", NO_ANSWER_MESSAGE),
+        ("user", "lunch"),
+        ("assistant", "Lunch it is."),
+        ("assistant", "What is your favorite food?"),
+    ]
+    assert call_kwargs['user_prompt'] == "Pizza!"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("move, answer, heard, expected", [
+    ({"type": "ask_yesno"}, "yes", "yeah sure", "yeah sure"),
+    ({"type": "ask_yesno"}, "yes", "", "yes"),  # recognised without words
+    ({"type": "ask_open"}, None, "", NO_ANSWER_MESSAGE),
+    # The LLM finds no entity, but the participant did say something
+    ({"type": "ask_open", "llm_extract_entity": True}, "no idea", "no idea", "no idea"),
+])
+async def test_llm_followup_gets_the_words_that_were_heard(
+        session_history, user_model, topics_of_interest, make_mock_agent, move, answer, heard, expected):
+    agent = make_mock_agent(ask_open_side_effect=[answer], ask_yes_no_side_effect=[answer],
+                            ask_llm_side_effect=["none", "Okay!"])
+    agent.last_nlu_result = NLUResult(transcript=heard, intent=None)
+    md = MiniDialog('test', moves=[])
+    md.set_conversation_config(agent, session_history, topics_of_interest, user_model)
+
+    await md._dispatch_move({"text": "Q?", "llm_followup": "p", **move})
+
+    call_kwargs = agent.ask_llm.call_args.kwargs
+    assert call_kwargs['user_prompt'] == expected
+    assert [msg.content for msg in call_kwargs['context_messages']] == [CONVERSATION_START_MESSAGE, "Q?"]
 
 
 @pytest.mark.asyncio

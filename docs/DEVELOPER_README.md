@@ -80,7 +80,7 @@ Question moves can update runtime state:
 - `set_variable` stores an extracted answer in `user_model`.
 - `add_interest` or `add_interest_from_answer` appends to `topics_of_interest`.
 - `outcomes` and `default_outcome` set `MiniDialog.current_outcome`.
-- `llm_followup` asks the LLM for a follow-up and speaks it, or `llm_followup_fallback` when the LLM gives none.
+- `llm_followup` asks the LLM for a follow-up and speaks it, or `llm_followup_fallback` when the LLM gives none. The LLM gets the prompt with its variables filled in, and the session history as `assistant` and `user` messages (`MiniDialog._history_as_messages()`). Robot events in `NON_SPEECH_TYPES` and system events are left out, except the input in `SCREEN_INPUT_TYPES`. A new move type whose robot event is not speech belongs in `NON_SPEECH_TYPES`.
 
 Branching depends on these values. A `branch` move chooses `cases[current_outcome]` by default, or `cases[user_model[on]]` when `on` names another variable.
 

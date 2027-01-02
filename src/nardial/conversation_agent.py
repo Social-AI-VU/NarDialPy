@@ -8,6 +8,7 @@ from nardial.providers.nlu import (
     NLUProvider, NLUResult,
     INTENT_YESNO_YES, INTENT_YESNO_NO, INTENT_YESNO_DONTKNOW,
 )
+from nardial.providers.nlu.keywords import match_yesno
 from nardial.providers.llm import LLMProvider
 from nardial.providers.vector_store import VectorStoreProvider
 from nardial.providers.screen import ScreenProvider
@@ -79,9 +80,14 @@ class ConversationAgent:
         # Every listen attempt of the last ask_* call ({"timestamp", "transcript", "intent"}), for the session log.
         self.last_attempts: list[dict] = []
 
-    async def _listen_attempt(self, **kwargs) -> NLUResult:
-        """Listen once and remember the result in ``last_nlu_result`` and ``last_attempts``."""
+    async def _listen_attempt(self, find_intent=None, **kwargs) -> NLUResult:
+        """Listen once and remember the result in ``last_nlu_result`` and ``last_attempts``.
+
+        ``find_intent(transcript)`` finds the intent when the NLU provider only gives text.
+        """
         result = await self.orchestrator.listen(**kwargs)
+        if find_intent is not None and result.transcript and not result.intent:
+            result.intent = find_intent(result.transcript)
         self.last_nlu_result = result
         self.last_attempts.append(nlu_attempt(result))
         return result
@@ -154,6 +160,9 @@ class ConversationAgent:
         """
         Ask a yes/no question and interpret the response via the NLU provider.
 
+        When the provider gives no intent, as with Whisper, the answer is recognised from its text
+        with the yes/no synonyms of ``InteractionConfig.language``.
+
         Parameters
         ----------
         question : str
@@ -170,7 +179,13 @@ class ConversationAgent:
         str or None
             One of: "yes", "no", "dontknow", or None if no valid response.
         """
-        keywords = self.orchestrator.interaction_conf.get_yesno_keywords()
+        interaction_conf = self.orchestrator.interaction_conf
+        keywords = interaction_conf.get_yesno_keywords()
+
+        def find_intent(transcript):
+            settings = interaction_conf.resolve_listen_settings("ask_yesno", listen_settings)
+            return match_yesno(transcript, keywords, settings.keyword_max_words)
+
         self.last_nlu_result = None
         self.last_attempts = []
         attempts = 0
@@ -178,7 +193,7 @@ class ConversationAgent:
             await self.say(question, **kwargs)
             result = await self._listen_attempt(timeout=timeout, context={'answer_yesno': 1},
                                                 listen_type="ask_yesno", keywords=keywords,
-                                                listen_settings=listen_settings)
+                                                listen_settings=listen_settings, find_intent=find_intent)
             if result.intent:
                 logger.info(f'context: answer_yesno, recognized_intent: {result.intent}')
                 if result.intent == INTENT_YESNO_YES:
@@ -273,7 +288,7 @@ class ConversationAgent:
         if answer:
             answer_lower = answer.lower()
             for opt in options:
-                if opt in answer_lower:
+                if opt.lower() in answer_lower:
                     return opt
         return None
 

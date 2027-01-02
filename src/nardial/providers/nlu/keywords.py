@@ -2,6 +2,7 @@
 
 Used for the keyword shortcut, which stops listening as soon as a short answer such as
 "ja" or "no" is recognised instead of waiting for the NLU provider's end-of-speech detection.
+Also used to recognise yes/no answers when the provider only gives text, such as Whisper.
 """
 import re
 from typing import Iterable, Mapping
@@ -17,7 +18,7 @@ YESNO_KEYWORDS: dict[str, dict[str, list[str]]] = {
             "right", "absolutely", "definitely", "certainly", "i do", "i think so",
         ],
         INTENT_YESNO_NO: [
-            "no", "nope", "nah", "not really", "never", "no way", "not at all", "i don't", "wrong",
+            "no", "nope", "nah", "not really", "not right", "never", "no way", "not at all", "i don't", "wrong",
             "no thanks", "of course not", "absolutely not", "definitely not", "certainly not",
             "i don't think so",
         ],
@@ -43,6 +44,11 @@ YESNO_KEYWORDS: dict[str, dict[str, list[str]]] = {
         ],
     },
 }
+
+
+# Words that can decide a longer answer when they come first ("yes, I would like that").
+_CLEAR_YESNO = {"yes", "yeah", "yep", "yup", "ja", "jazeker", "jawel", "no", "nope", "nee", "neen"}
+_BUT = {"but", "maar"}
 
 
 def yesno_keywords(language: str | None, overrides: Mapping[str, Iterable[str]] | None = None
@@ -90,3 +96,31 @@ def match_keywords(text: str, keywords: Mapping[str, Iterable[str]], max_words: 
     if max_words is not None and len(tokens) > max_words and not all(used):
         return None
     return labels.pop() if len(labels) == 1 else None
+
+
+def match_yesno(text: str, keywords: Mapping[str, Iterable[str]], max_words: int = 3) -> str | None:
+    """Return the yes/no/don't know intent of a complete answer, or None when it is not clear.
+
+    Short answers are matched with :func:`match_keywords`. In a longer answer the other words can
+    change the meaning ("I do not like it" contains "I do"), so it only counts when it starts with
+    a clear yes or no, and nothing after it makes that doubtful ("yes, but...", "no, I don't know").
+
+    :param keywords: The phrases of each intent, from :func:`yesno_keywords`.
+    """
+    label = match_keywords(text, keywords, max_words)
+    tokens = _tokens(text)
+    if label is not None or len(tokens) <= max_words:
+        return label
+
+    clear = {word: intent for intent in (INTENT_YESNO_YES, INTENT_YESNO_NO)
+             for word in keywords.get(intent, ()) if word in _CLEAR_YESNO}
+    label = clear.get(tokens[0])
+    if label is None or _BUT & set(tokens) or any(clear.get(word, label) != label for word in tokens):
+        return None
+    # "No, that is not a good idea" stays a no, but "yes, I don't want that" is not a clear yes.
+    doubtful = [INTENT_YESNO_DONTKNOW] if label == INTENT_YESNO_NO else [INTENT_YESNO_DONTKNOW, INTENT_YESNO_NO]
+    if any(match_keywords(text, {intent: keywords.get(intent, ())}) for intent in doubtful):
+        return None
+    if label == INTENT_YESNO_YES and "not" in tokens:
+        return None
+    return label

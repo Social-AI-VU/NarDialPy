@@ -43,6 +43,9 @@ MAX_LLM_FAILURES = 2
 DEFAULT_OPENING_INSTRUCTION = "Start the conversation now, as described in your instructions."
 # Sent instead of an empty user message when nothing was heard.
 NO_ANSWER_MESSAGE = "(The user did not say anything.)"
+# Goes before a history that starts with the robot. Not every provider/model accepts a conversation
+# that starts with an assistant message.
+CONVERSATION_START_MESSAGE = "(The conversation starts.)"
 
 
 class MiniDialog:
@@ -194,6 +197,10 @@ class MiniDialog:
                     MOVE_LLM_FOLLOWUP}
     # Robot events whose text is a question: logged as "question" instead of "text".
     QUESTION_TYPES = {MOVE_ASK_YESNO, MOVE_ASK_OPEN, MOVE_ASK_OPTIONS, MOVE_ASK_LLM}
+    # Robot events whose text describes what the robot did. An LLM does not get them as something it said.
+    NON_SPEECH_TYPES = {MOVE_PLAY_AUDIO, MOVE_MOTION_SEQUENCE, MOVE_ANIMATION}
+    # System events that have the user's choice or typed text as "value".
+    SCREEN_INPUT_TYPES = {MOVE_WAIT_FOR_WEB_INPUT, MOVE_WAIT_FOR_BUTTON, MOVE_KEYBOARD_INPUT}
 
     def _current_character(self):
         """The ``character`` of the move being executed, or None."""
@@ -469,18 +476,45 @@ class MiniDialog:
         fewest = min(said.count(text) for text in texts)
         return random.choice([text for text in texts if said.count(text) == fewest])
 
-    async def _generate_llm_followup(self, user_answer: str, system_prompt: str, voice_settings=None, fallback=None):
-        """Call the LLM to generate a contextual followup to the user's answer and speak it."""
-        context_messages = []
+    def _history_as_messages(self) -> List[Message]:
+        """The conversation of this session for an LLM: the robot is ``assistant`` and the user is ``user``.
+
+        What the user typed or clicked on the screen is included. Events that are not part of the
+        conversation, such as animations and waits, are left out.
+        """
+        messages = []
         for entry in self.session_history:
-            content = next((entry[key] for key in ("text", "question") if entry.get(key) is not None),
-                           None)
-            if content is not None:
-                context_messages.append(content)
+            role = entry.get("role")
+            if role == "robot" and entry.get("type") not in self.NON_SPEECH_TYPES:
+                text = entry.get("text") or entry.get("question")
+                if text:
+                    messages.append(Message(role="assistant", content=str(text)))
+            elif role == "user":
+                text = str(entry.get("text") or "").strip()
+                messages.append(Message(role="user", content=text or NO_ANSWER_MESSAGE))
+            elif role == "system" and entry.get("type") in self.SCREEN_INPUT_TYPES and entry.get("value"):
+                messages.append(Message(role="user", content=str(entry["value"])))
+        return messages
+
+    async def _generate_llm_followup(self, user_answer: str, system_prompt: str, voice_settings=None, fallback=None):
+        """Call the LLM to generate a contextual followup to the user's answer and speak it.
+
+        The LLM gets the words that were heard, which can differ from ``user_answer`` (the value the
+        dialog continues with). ``user_answer`` is used when no words were recorded.
+        """
+        messages = self._history_as_messages()
+        heard = None
+        # The answer was recorded just before this. It is sent as the prompt, so not in the history too
+        if messages and messages[-1].role == "user":
+            heard = messages.pop().content
+        if heard in (None, NO_ANSWER_MESSAGE):
+            heard = (user_answer or "").strip() or NO_ANSWER_MESSAGE
+        if messages and messages[0].role == "assistant":
+            messages.insert(0, Message(role="user", content=CONVERSATION_START_MESSAGE))
         llm_text = await self.conversation_agent.ask_llm(
-            user_prompt=user_answer,
-            context_messages=context_messages,
-            system_prompt=system_prompt,
+            user_prompt=heard,
+            context_messages=messages,
+            system_prompt=self._replace_variables(system_prompt),
         )
         extra = {}
         if not (llm_text or "").strip():

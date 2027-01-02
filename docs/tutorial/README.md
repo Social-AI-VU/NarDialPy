@@ -31,6 +31,8 @@ You can mix these in one conversation. The main story is then yours, and there i
 ## The parts
 
 1. [An interactive story](1_interactive_story.md): write a story with a decision, and let NarDial choose the small talk.
+2. [A robot that remembers](2_a_robot_that_remembers.md): make two sessions, in which Nova refers to what the listener said and
+   decided before.
 
 ## Background
 

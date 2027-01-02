@@ -176,6 +176,7 @@ NarDialPy is built around a set of provider protocols. Each protocol defines a r
 | | `ReachyMiniAdapter` | `nardial.providers.reachy_mini`              | `social-interaction-cloud[reachy-mini]` | 
 | **TTS** | `GoogleTTSProvider` | `nardial.providers.tts.google`               | `nardial[google-tts]` |
 | | `ElevenLabsTTSProvider` | `nardial.providers.tts.elevenlabs`           | `nardial[elevenlabs]` |
+| | `LocalTTSProvider` | `nardial.providers.tts.local`                | base + a server with the `TTS` service of SIC |
 | | `NaoqiTTSProvider` | `nardial.providers.tts.naoqi`                | base (uses device's built-in TTS) |
 | | `NullTTSProvider` | `nardial.providers.tts.null`                 | base (prints to terminal) |
 | **NLU** | `DialogflowNLUProvider` | `nardial.providers.nlu.dialogflow`           | `nardial[dialogflow]` |
@@ -312,10 +313,52 @@ tts = ElevenLabsTTSProvider(conf=tts_conf, device=device, timeout=5)
 ```
 
 - When a request fails or takes too long, the error is logged. The robot skips the rest of that text and the session continues. The skipped text is still in the transcript.
+- `LocalTTSProvider` uses `timeout` in another way: see [A voice on your own server](#a-voice-on-your-own-server).
 - When Google Text-to-Speech cannot start, for example because of a wrong key, `GoogleTTSProvider(...)` raises a `RuntimeError` with the reason.
 - With `DesktopAdapter`, `ReachyMiniAdapter` and `NaoAdapter`, a pause stops the sound at once. On a wireless Reachy Mini this takes about 0.6 seconds. A NAO needs SIC 2.7.3 or newer on the robot too, and its own voice (`NaoqiTTSProvider`) does not stop. This also stops other audio that your application plays on the speakers at that moment. On the other devices, the piece of audio that is playing finishes and nothing new starts. The sentence is spoken again when the session continues.
 
 Audio is saved in the folder `tts_cache`, so the same sentence is only paid for once. A sentence gets new audio when its text, including capitals and punctuation, or its voice settings change. For ElevenLabs, `stability` counts too.
+
+---
+
+### A voice on your own server
+
+`LocalTTSProvider` speaks with a voice that runs on your own machine, so the speech does not go to a company. It needs a server that runs the [`TTS` service of SIC](https://social-ai-vu.github.io/social-interaction-cloud/api/tts.html), version 2.7.3 or newer.
+
+```python
+from sic_framework.services.tts import TTSConf
+from nardial.providers.tts.local import LocalTTSProvider
+
+tts = LocalTTSProvider(
+    conf=TTSConf(provider="local", voice="robin"),  # the voice when a move has no character
+    device=device,
+    ip="gx10-lab",            # the machine that runs the service
+    voices_path="voices",
+)
+```
+
+Every voice is two files with the same name: `voices/robin.wav` and `voices/robin.txt`. The text file has the exact words of the recording, saved as UTF-8. The name of the files is the name of the voice. Give each character its own voice in the dialog JSON:
+
+```json
+"characters": {
+  "grandpa": {"voice_settings": {"voice": "opa"}}
+}
+```
+
+`voice_settings` can have `voice` and `seed`, a whole number. Another seed gives another reading of the same sentence. Any other field gives a `ValueError`, and so does a voice that is not in the folder.
+
+**Make a good recording.** Record about 10 seconds of one adult in a quiet room, in the language and the tone that the robot must have. Save it as a 16-bit mono WAV file.
+
+> **Warning:** a recording of a voice is personal data. Only use a recording of an adult who gave written consent. Never use the voice of a child, and never put a recording in a public repository. NarDial puts a `.gitignore` in the folder with voices, so that the WAV files stay out of Git. It does not do this if the folder already has one. Share the recordings with your team in another way.
+
+Good to know:
+
+- **Start:** all voices in the folder are made ready when the program starts. This takes about 5.5 seconds for each voice that the server does not know yet. If something is wrong with a voice, the program stops with a clear error.
+- **Speed:** with `DesktopAdapter`, `ReachyMiniAdapter` and `NaoAdapter`, the robot starts to speak while the rest of the sentence is still being made. Do you hear gaps in the sound, for example on a slow network or when the server is busy? Then set `start_delay=0.2`. The robot then waits 0.2 seconds after the first audio before it speaks (default: 0). On other devices, and with `amplified=True`, the robot waits for the complete sentence.
+- **Time limit:** `timeout` is 10 seconds by default. It counts until the first audio, and then for each next piece. So a long sentence is not cut off. You can make it shorter, but a value above 10 has no effect, because the service itself never waits longer.
+- **Errors:** the error is logged, and the robot skips the rest of the text. If the error comes halfway, a robot that was already speaking first says the part that did arrive.
+- **Long texts:** a text of more than 400 characters is split at the end of a sentence. You hear a pause of about 0.6 seconds between the parts.
+- **Another model on the server:** delete the folder `tts_cache`. NarDial cannot see that the model changed, and would play the old audio.
 
 ---
 
@@ -631,7 +674,7 @@ manager = SessionManager(agent=agent, ..., persist_state=False, print_session_hi
 
 #### Keeping participant data out of Git
 
-NarDial puts a `.gitignore` in `participants/`, `logs/` and the folder of the speech cache (`tts_cache/`). That audio can contain a name that the robot said. Git then ignores the data in these folders, so it does not go to GitHub. You do not have to do anything for this.
+NarDial puts a `.gitignore` in `participants/`, `logs/` and the folder of the speech cache (`tts_cache/`). That audio can contain a name that the robot said. Git then ignores the data in these folders, so it does not go to GitHub. The recordings in the folder with voices of `LocalTTSProvider` are ignored in the same way. You do not have to do anything for this.
 
 - Files that you committed before stay in Git. Remove them with `git rm -r --cached --ignore-unmatch participants logs tts_cache`, and commit that. They are then still in the history of the repository.
 - If the folder already has a `.gitignore`, NarDial does not change it. So you can share prepared audio on purpose, with an own `.gitignore` in `tts_cache/`.

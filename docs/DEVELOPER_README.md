@@ -270,7 +270,7 @@ Providers are protocol-based adapters. Each provider role has a small required i
 | Role | Protocol responsibility | Examples                                                                                |
 | --- | --- |-----------------------------------------------------------------------------------------|
 | Device | Hardware setup, microphone, audio playback, animations, LEDs, listening signals, disconnect | `DesktopAdapter`, `PepperAdapter`, `NaoAdapter`, `AlphaminiAdapter`, `ReachyMiniAdapter` |
-| TTS | Convert text into speech/audio and play it on the configured device | `GoogleTTSProvider`, `ElevenLabsTTSProvider`, `NaoqiTTSProvider`, `NullTTSProvider`     |
+| TTS | Convert text into speech/audio and play it on the configured device | `GoogleTTSProvider`, `ElevenLabsTTSProvider`, `LocalTTSProvider`, `NaoqiTTSProvider`, `NullTTSProvider` |
 | NLU | Listen for user input and return `NLUResult(transcript, intent, confidence)` | `DialogflowNLUProvider`, `WrittenKeywordNLUProvider`                                    |
 | LLM | Complete a list of chat-like `Message` objects under a system prompt | `SICLLMProvider`, `OpenAIGPTProvider`, `EchoLLMProvider`                                |
 | Vector store | Ingest/query retrieval snippets for RAG | `RedisVectorStoreProvider`, `NullVectorStoreProvider`                                   |
@@ -281,11 +281,12 @@ Providers should hide service-specific details. The rest of the runtime should o
 
 **Device adapters that can stream and stop audio** set `supports_audio_streaming = True` and have two more methods. They are not in the `DeviceAdapter` protocol, so adapters without them keep working. Check the flag with `getattr(device, "supports_audio_streaming", False)` before you use them. `DesktopAdapter`, `ReachyMiniAdapter` and `NaoAdapter` get them from `SICAudioStreaming` (`providers/device/sic_audio.py`). Another adapter can extend it too, when its speakers in SIC accept `AudioChunkMessage` and `StopAudioMessage`.
 
-- `play_audio_stream(chunks, sample_rate)` plays an iterable of 16-bit mono audio while it is still arriving. It returns when the sound has ended or was stopped. After a stop it returns at the next chunk, so `chunks` must not wait forever. No TTS provider uses it yet.
+- `play_audio_stream(chunks, sample_rate)` plays an iterable of 16-bit mono audio while it is still arriving. It returns when the sound has ended or was stopped. After a stop it returns at the next chunk, so `chunks` must not wait forever. `LocalTTSProvider` uses it, through `Playback.play_stream()`.
 - `stop_audio()` stops all audio of the device and does not wait. SIC handles requests and messages on separate threads, so a stop can arrive before the audio of `play_audio_bytes`, which then still plays. Repeat the stop until `play_audio_bytes` has returned. `Playback` does this for you.
 
 **Audio that can be stopped** is played with `Playback` (`providers/device/playback.py`). The TTS providers and `InteractionOrchestrator.play_audio_async()` use it.
 
+- `play_stream(chunks, sample_rate)` does the same as `play()`, for audio that is still arriving. Only use it on a device with `supports_audio_streaming`. After a `cancel()`, the caller must also end `chunks`.
 - `play()` blocks, so call it in a worker thread. `cancel()` can be called from any thread and does not wait.
 - `cancel()` calls `stop_audio()` only on a device with `supports_audio_streaming`, and only while this playback is playing. It repeats the stop until playback has returned. A lock makes sure that a cancel just before playback is not missed, and that a late stop does not end the next audio. On other devices the piece of audio that is playing finishes.
 - Start the next playback only after `play()` has returned. `play_audio_async()` therefore waits for the silence after a pause.
@@ -297,6 +298,16 @@ Providers should hide service-specific details. The rest of the runtime should o
 - A lock around the whole `speak()` makes a new sentence wait until the cancelled one has ended.
 - A failed request (`SICFailureMessage`, `TimeoutError` or no audio) is logged and ends `speak()` without an exception. Nothing is cached.
 - The cache holds the original audio. It is amplified when it is played. Raise `CACHE_KEY_VERSION` when older cached audio must not be used anymore.
+- `_say_chunk()` looks in the cache, and calls `_say_new()` for audio that is not there. Override `_say_new()` to play audio while it arrives.
+
+**`LocalTTSProvider`** (`providers/tts/local.py`) uses the `TTS` service of SIC. It overrides `_say_new()`:
+
+- `request()` of the connector only returns when all audio has been made. So it runs on its own thread, and `speak()` plays the pieces that the callback puts in a queue. `_SpeechStream` holds all of this for one request.
+- It asks for pieces on every device, because the time limit counts for each piece. `request()` itself has a limit of 180 seconds.
+- On a device that cannot stream, and for amplified speech, it plays the audio of the reply. It never plays audio with an error there.
+- Only the audio of a reply without `error` and `stopped` goes into the cache. The pieces do not prove that the audio is complete, because a stream also ends with a last piece after an error.
+- `cancel()` stops the device, puts an end marker in the queue, and sends `StopAudioMessage(stream_id)` to the service. The service remembers the ID, so this also works when the stop arrives before the request.
+- The cache key has a hash of the recording and its words, and not the name of the voice.
 
 ## Screen Assets
 

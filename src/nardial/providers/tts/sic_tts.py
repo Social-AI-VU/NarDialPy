@@ -71,12 +71,18 @@ class SICTTSProvider(TTSProvider):
             return False
         cached_path = None if always_regenerate else self._tts_cacher.load_audio_file(tts_key)
         if cached_path:
-            audio, sample_rate = _read_wav_bytes(cached_path)
-        else:
-            reply = self._request_speech(request)
-            if reply is None:
-                return False
-            audio, sample_rate = reply.waveform, reply.sample_rate
-            # Before amplifying, and also after a cancel: the sentence is usually repeated after a pause.
-            self._tts_cacher.save_audio_file(tts_key, audio, sample_rate)
+            return self._play(*_read_wav_bytes(cached_path), speech, amplified)
+        return self._say_new(tts_key, request, speech, amplified)
+
+    def _say_new(self, tts_key: str, request, speech: Playback, amplified: bool) -> bool:
+        """Request, save and play audio that is not in the cache. Return False when the rest must not be spoken."""
+        reply = self._request_speech(request)
+        if reply is None:
+            return False
+        # Before amplifying, and also after a cancel: the sentence is usually repeated after a pause.
+        self._tts_cacher.save_audio_file(tts_key, reply.waveform, reply.sample_rate)
+        return self._play(reply.waveform, reply.sample_rate, speech, amplified)
+
+    @staticmethod
+    def _play(audio: bytes, sample_rate: int, speech: Playback, amplified: bool) -> bool:
         return speech.play(_amplify_audio(audio) if amplified else audio, sample_rate)

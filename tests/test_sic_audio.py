@@ -58,22 +58,38 @@ def speakers():
     return FakeSpeakers()
 
 
+# The modules for the NAO that nao.py imports, and what it takes from them
+NAOQI_MODULES = {
+    "naoqi_leds": ["NaoFadeRGBRequest"],
+    "naoqi_motion": ["NaoqiAnimationRequest"],
+    "naoqi_motion_recorder": ["NaoqiMotionRecording", "PlayRecording"],
+    "naoqi_text_to_speech": ["NaoqiTextToSpeechRequest"],
+}
+
+
 @pytest.fixture(params=[("desktop", "Desktop", "DesktopAdapter"),
-                        ("reachy_mini", "ReachyMiniDevice", "ReachyMiniAdapter")], ids=["desktop", "reachy_mini"])
+                        ("reachy_mini", "ReachyMiniDevice", "ReachyMiniAdapter"),
+                        ("nao", "Nao", "NaoAdapter")], ids=["desktop", "reachy_mini", "nao"])
 def adapter(request, monkeypatch, speakers):
     name, device_class, adapter_class = request.param
     for message, value in {"AudioChunkMessage": AudioChunkMessage, "StopAudioMessage": StopAudioMessage,
                         "AudioRequest": SimpleNamespace,
                         "AudioPlaybackMessage": SimpleNamespace(STARTED="started")}.items():
         monkeypatch.setattr(messages, message, value, raising=False)
+    devices = ModuleType("sic_framework.devices")
     device = ModuleType(f"sic_framework.devices.{name}")
-    setattr(device, device_class, object)
-    monkeypatch.setitem(sys.modules, "sic_framework.devices", ModuleType("sic_framework.devices"))
-    monkeypatch.setitem(sys.modules, device.__name__, device)
+    for module in (devices, device):  # the NAO is imported from the package
+        setattr(module, device_class, object)
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    for naoqi_module, names in NAOQI_MODULES.items():
+        module = ModuleType(f"sic_framework.devices.common_naoqi.{naoqi_module}")
+        for message in names:
+            setattr(module, message, object)
+        monkeypatch.setitem(sys.modules, module.__name__, module)
     for module in ("sic_audio", name):
         monkeypatch.delitem(sys.modules, f"nardial.providers.device.{module}", raising=False)
     module = importlib.import_module(f"nardial.providers.device.{name}")
-    adapter = getattr(module, adapter_class)(SimpleNamespace(speakers=speakers))
+    adapter = getattr(module, adapter_class)(SimpleNamespace(**{"speaker" if name == "nao" else "speakers": speakers}))
     adapter.setup(Mock())
     return adapter
 
